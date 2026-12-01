@@ -121,26 +121,26 @@ async function handleUpdate(update) {
 
   if (text.startsWith("/start")) {
     await sendMessage(chatId,
-      "Привет! Я ИИ-помощник. Просто напиши сообщение, и я отвечу.\\n\\n" +
-      "Команды:\\n/help — помощь\\n/model — выбрать модель\\n/memory — показать память\\n/clear — очистить историю"
+      "Привет! Я ИИ-помощник. Просто напиши сообщение, и я отвечу.\n\n" +
+      "Команды:\n/help — помощь\n/model — выбрать модель\n/memory — показать память\n/clear — очистить историю"
     );
     return;
   }
 
   if (text.startsWith("/help")) {
     await sendMessage(chatId,
-      "Я умею общаться с помощью Gemini и Groq и запоминать историю переписки.\\n\\n" +
-      "/model gemini — использовать Gemini\\n/model groq — использовать Groq\\n" +
-      "/memory — показать выбранную модель и размер истории\\n/clear — удалить историю диалога"
+      "Я умею общаться с помощью Gemini и Groq и запоминать историю переписки.\n\n" +
+      "/model gemini — использовать Gemini\n/model groq — использовать Groq\n" +
+      "/memory — показать выбранную модель и размер истории\n/clear — удалить историю диалога"
     );
     return;
   }
 
   if (text.startsWith("/model")) {
-    const choice = text.split(/\\s+/)[1]?.toLowerCase();
+    const choice = text.split(/\s+/)[1]?.toLowerCase();
     if (!choice) {
       const user = await getUser(userId);
-      await sendMessage(chatId, `Сейчас выбрана модель: ${user?.model || "gemini"}.\\nНапиши /model gemini или /model groq.`);
+      await sendMessage(chatId, `Сейчас выбрана модель: ${user?.model || "gemini"}.\nНапиши /model gemini или /model groq.`);
       return;
     }
     if (!["gemini", "groq"].includes(choice)) {
@@ -156,7 +156,7 @@ async function handleUpdate(update) {
     const user = await getUser(userId);
     const count = await pool.query("SELECT COUNT(*)::int AS count FROM messages WHERE user_id = $1", [userId]);
     await sendMessage(chatId,
-      `Память включена.\\nМодель: ${user?.model || "gemini"}\\nСохранено сообщений: ${count.rows[0]?.count || 0}\\n\\nЧтобы очистить историю: /clear`
+      `Память включена.\nМодель: ${user?.model || "gemini"}\nСохранено сообщений: ${count.rows[0]?.count || 0}\n\nЧтобы очистить историю: /clear`
     );
     return;
   }
