@@ -1,7 +1,7 @@
 const TELEGRAM_API = "https://api.telegram.org";
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
     if (request.method === "GET" && url.pathname === "/") {
@@ -24,8 +24,8 @@ export default {
 
       // Acknowledge Telegram quickly; process the update in the background.
       const task = handleUpdate(update, env);
-      if (request.cf && typeof request.waitUntil === "function") {
-        request.waitUntil(task);
+      if (ctx && typeof ctx.waitUntil === "function") {
+        ctx.waitUntil(task);
       } else {
         await task;
       }
