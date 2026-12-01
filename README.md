@@ -12,7 +12,7 @@ A Telegram AI assistant deployed on Cloudflare Workers. It supports Gemini and G
 
 ## Cloudflare setup
 
-1. Create a D1 database named `telegram-ai-memory`.
+1. Create a D1 database named `telegram-ai-assistant-db`.
 2. Copy its database ID into `wrangler.toml`.
 3. Add Worker secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, and `GROQ_API_KEY`.
 4. Deploy the Worker.
