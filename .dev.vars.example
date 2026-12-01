@@ -1,0 +1,4 @@
+TELEGRAM_BOT_TOKEN=replace_me
+TELEGRAM_WEBHOOK_SECRET=replace_with_random_secret
+GEMINI_API_KEY=replace_me
+GROQ_API_KEY=replace_me
