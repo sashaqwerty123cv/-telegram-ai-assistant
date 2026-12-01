@@ -1,8 +1,0 @@
-name = "telegram-ai-assistant"
-main = "src/index.js"
-compatibility_date = "2026-12-02"
-
-[[d1_databases]]
-binding = "DB"
-database_name = "telegram-ai-assistant-db"
-database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
