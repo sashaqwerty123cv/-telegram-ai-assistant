@@ -1,21 +1,45 @@
 # Telegram AI Assistant
 
-A Telegram AI assistant deployed on Cloudflare Workers. It supports Gemini and Groq, per-user conversation history in Cloudflare D1, and bot commands.
+Telegram-бот с Gemini и Groq, командами и сохранением истории переписки. Развёртывание: Render, база данных: PostgreSQL (например, Neon). Cloudflare больше не используется.
 
-## Commands
+## Возможности
 
-- `/start` — start the bot
-- `/help` — show commands
-- `/model gemini` or `/model groq` — choose the AI provider
-- `/memory` — show whether conversation memory is enabled
-- `/clear` — clear your saved conversation history
+- Общение с Gemini 2.5 Flash и Groq
+- Отдельная история для каждого пользователя
+- Выбор модели: `/model gemini` или `/model groq`
+- Команды `/start`, `/help`, `/model`, `/memory`, `/clear`
+- Автоматический деплой после push в GitHub
 
-## Cloudflare setup
+## Переменные окружения
 
-1. Create a D1 database named `telegram-ai-assistant-db`.
-2. Copy its database ID into `wrangler.toml`.
-3. Add Worker secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, and `GROQ_API_KEY`.
-4. Deploy the Worker.
-5. Set the Telegram webhook to `https://YOUR-WORKER.workers.dev/webhook` and use the same webhook secret.
+Добавьте в Render → ваш сервис → Environment:
 
-See `schema.sql` and `.dev.vars.example`. Never commit real tokens or API keys.
+- `DATABASE_URL` — строка подключения PostgreSQL (Neon или другой PostgreSQL)
+- `TELEGRAM_BOT_TOKEN` — токен Telegram-бота
+- `TELEGRAM_WEBHOOK_SECRET` — случайная строка из 32–64 символов
+- `GEMINI_API_KEY` — ключ Gemini
+- `GROQ_API_KEY` — ключ Groq
+
+Не добавляйте реальные ключи в GitHub.
+
+## Деплой
+
+1. В Render выберите **New → Blueprint** и подключите этот GitHub-репозиторий.
+2. Render прочитает `render.yaml` и создаст Web Service.
+3. Заполните все переменные окружения. Для `DATABASE_URL` используйте PostgreSQL URL из Neon.
+4. После успешного деплоя откройте `https://ВАШ-СЕРВИС.onrender.com/` — должен появиться JSON `{"ok":true,...}`.
+5. Один раз откройте адрес `https://ВАШ-СЕРВИС.onrender.com/setup?key=ВАШ_TELEGRAM_WEBHOOK_SECRET`. Он автоматически зарегистрирует Telegram webhook. Не отправляйте эту ссылку и секрет другим людям.
+6. Напишите боту `/start`.
+
+## Важно о бесплатном Render
+
+Бесплатный Web Service засыпает после 15 минут без запросов и может просыпаться около минуты. Для Telegram это означает задержку первого сообщения после простоя. Бесплатная база PostgreSQL самого Render удаляется через 30 дней, поэтому для постоянной памяти используйте внешний PostgreSQL с подходящим тарифом (например, бесплатный Neon) или платную базу. Файловая система бесплатного сервиса временная — историю нельзя хранить в локальном файле.
+
+## Локальный запуск
+
+Node.js 20+:
+
+```bash
+npm install
+DATABASE_URL=... TELEGRAM_BOT_TOKEN=... TELEGRAM_WEBHOOK_SECRET=... GEMINI_API_KEY=... GROQ_API_KEY=... npm start
+```
