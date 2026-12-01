@@ -26,7 +26,7 @@ Telegram-бот с Gemini и Groq, командами и сохранением 
 
 1. В Render выберите **New → Blueprint** и подключите этот GitHub-репозиторий.
 2. Render прочитает `render.yaml` и создаст Web Service.
-3. Заполните все переменные окружения. Для `DATABASE_URL` используйте PostgreSQL URL из Neon.
+3. Создайте бесплатный PostgreSQL-проект в [Neon](https://neon.com/) и скопируйте строку подключения (connection string) из раздела Connect. Используйте pooled connection string, если Neon предлагает такой вариант. В Render заполните все переменные окружения; для `DATABASE_URL` вставьте строку Neon целиком.
 4. После успешного деплоя откройте `https://ВАШ-СЕРВИС.onrender.com/` — должен появиться JSON `{"ok":true,...}`.
 5. Один раз откройте адрес `https://ВАШ-СЕРВИС.onrender.com/setup?key=ВАШ_TELEGRAM_WEBHOOK_SECRET`. Он автоматически зарегистрирует Telegram webhook. Не отправляйте эту ссылку и секрет другим людям.
 6. Напишите боту `/start`.
