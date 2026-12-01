@@ -1,18 +1,21 @@
 # Telegram AI Assistant
 
-Telegram bot with AI chat, conversation memory, and selectable AI providers.
+A Telegram AI assistant deployed on Cloudflare Workers. It supports Gemini and Groq, per-user conversation history in Cloudflare D1, and bot commands.
 
-## Planned features
+## Commands
 
-- Telegram webhook integration
-- Gemini and Groq model providers
-- Per-user conversation history
-- Commands: `/start`, `/help`, `/model`, `/memory`, `/clear`
+- `/start` — start the bot
+- `/help` — show commands
+- `/model gemini` or `/model groq` — choose the AI provider
+- `/memory` — show whether conversation memory is enabled
+- `/clear` — clear your saved conversation history
 
-## Deployment
+## Cloudflare setup
 
-Designed for Cloudflare Workers with Cloudflare D1 for persistent conversation history.
+1. Create a D1 database named `telegram-ai-memory`.
+2. Copy its database ID into `wrangler.toml`.
+3. Add Worker secrets: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `GEMINI_API_KEY`, and `GROQ_API_KEY`.
+4. Deploy the Worker.
+5. Set the Telegram webhook to `https://YOUR-WORKER.workers.dev/webhook` and use the same webhook secret.
 
-## Secrets
-
-Configure `TELEGRAM_BOT_TOKEN`, `GEMINI_API_KEY`, and `GROQ_API_KEY` as Cloudflare Worker secrets. Never commit API keys or bot tokens to this repository.
+See `schema.sql` and `.dev.vars.example`. Never commit real tokens or API keys.
