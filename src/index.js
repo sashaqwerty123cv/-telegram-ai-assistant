@@ -51,6 +51,33 @@ async function setupWebhook(url, res) {
   }
 }
 
+async function configureWebhook() {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const webhookSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
+  const baseUrl = process.env.RENDER_EXTERNAL_URL || "https://telegram-ai-assistant-8ucg.onrender.com";
+  if (!botToken) {
+    console.error("Webhook setup skipped: TELEGRAM_BOT_TOKEN is missing");
+    return;
+  }
+  try {
+    const response = await fetch(`${TELEGRAM_API}/bot${botToken}/setWebhook`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        url: `${baseUrl}/webhook`,
+        ...(webhookSecret ? { secret_token: webhookSecret } : {}),
+        allowed_updates: ["message"],
+        drop_pending_updates: false
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) console.error("Webhook setup failed:", data);
+    else console.log("Telegram webhook configured successfully");
+  } catch (error) {
+    console.error("Webhook setup failed:", error?.message || error);
+  }
+}
+
 async function handleUpdate(update) {
   const message = update.message;
   if (!message?.chat?.id || !message.from?.id || typeof message.text !== "string") return;
