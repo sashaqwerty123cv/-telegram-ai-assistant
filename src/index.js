@@ -192,19 +192,28 @@ async function getTelegramImage(fileId) {
 
 async function askGroqVision(messages) {
   if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is missing");
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
-    body: JSON.stringify({
-      model: "qwen/qwen3.8-27b",
-      messages: [{ role: "system", content: "Ты живой, дружелюбный собеседник в переписке. Когда пользователь присылает стикер, воспринимай его как эмоциональную реплику и отвечай по-человечески, как друг: реагируй на настроение и контекст, а не описывай изображение и не объясняй значение стикера. Будь кратким, естественным и эмпатичным. Не придумывай факты о ситуации пользователя. Для обычных вопросов отвечай как полезный ИИ-помощник." }, ...messages],
-      temperature: 0.7,
-      max_completion_tokens: 1024
-    })
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data?.error?.message || "Groq vision request failed");
-  return data?.choices?.[0]?.message?.content || "Не удалось распознать стикер.";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+      body: JSON.stringify({
+        model: "qwen/qwen3.8-27b",
+        messages: [{ role: "system", content: "Ты живой, дружелюбный собеседник в переписке. Когда пользователь присылает стикер, воспринимай его как эмоциональную реплику и отвечай по-человечески, как друг: реагируй на настроение и контекст, а не описывай изображение и не объясняй значение стикера. Будь кратким, естественным и эмпатичным. Не придумывай факты о ситуации пользователя. Для обычных вопросов отвечай как полезный ИИ-помощник." }, ...messages],
+        temperature: 0.7,
+        max_completion_tokens: 256
+      })
+    });
+    const data = await response.json();
+    if (response.ok) return data?.choices?.[0]?.message?.content || "Не удалось распознать стикер.";
+    const message = data?.error?.message || "Groq vision request failed";
+    if (response.status !== 429 || attempt === 2) throw new Error(message);
+    const retryMatch = message.match(/try again in ([0-9.]+)s/i);
+    const retryHeader = Number(response.headers.get("retry-after"));
+    const waitSeconds = retryHeader > 0 ? retryHeader : (retryMatch ? Number(retryMatch[1]) : 10);
+    console.warn(`Groq vision rate limit; retrying in ${waitSeconds} seconds`);
+    await new Promise(resolve => setTimeout(resolve, Math.min(Math.max(waitSeconds, 1), 30) * 1000 + 300));
+  }
+  throw new Error("Groq vision request failed after retries");
 }
 
 async function askGroq(messages) {
