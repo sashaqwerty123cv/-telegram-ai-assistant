@@ -173,10 +173,20 @@ async function getTelegramImage(fileId) {
   }
   const fileResponse = await fetch(`${TELEGRAM_API}/file/bot${token}/${meta.result.file_path}`);
   if (!fileResponse.ok) throw new Error("Could not download sticker from Telegram");
-  const contentType = (fileResponse.headers.get("content-type") || "image/webp").split(";")[0];
-  if (!contentType.startsWith("image/")) throw new Error("Sticker preview is not an image");
   const bytes = Buffer.from(await fileResponse.arrayBuffer());
   if (bytes.length > 20 * 1024 * 1024) throw new Error("Sticker image exceeds Groq's 20 MB limit");
+
+  // Telegram may serve WebP sticker files as application/octet-stream.
+  // Detect the actual image format from its file signature instead of trusting
+  // the response Content-Type header.
+  let contentType = "";
+  if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" &&
+      bytes.toString("ascii", 8, 12) === "WEBP") contentType = "image/webp";
+  else if (bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) contentType = "image/png";
+  else if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) contentType = "image/jpeg";
+  else if (bytes.length >= 6 && ["GIF87a", "GIF89a"].includes(bytes.toString("ascii", 0, 6))) contentType = "image/gif";
+  else throw new Error("Downloaded sticker file is not a supported image");
+
   return `data:${contentType};base64,${bytes.toString("base64")}`;
 }
 
