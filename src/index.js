@@ -80,11 +80,12 @@ async function configureWebhook() {
 
 async function handleUpdate(update) {
   const message = update.message;
-  if (!message?.chat?.id || !message.from?.id || typeof message.text !== "string") return;
+  if (!message?.chat?.id || !message.from?.id) return;
   const chatId = message.chat.id;
   const userId = String(message.from.id);
-  const text = message.text.trim();
-  if (!text) return;
+  const text = typeof message.text === "string" ? message.text.trim() : "";
+  const sticker = message.sticker;
+  if (!text && !sticker) return;
   if (!models.has(userId)) models.set(userId, "groq");
   if (!histories.has(userId)) histories.set(userId, []);
 
@@ -110,6 +111,41 @@ async function handleUpdate(update) {
   }
 
   const history = histories.get(userId);
+  if (sticker) {
+    await sendChatAction(chatId, "typing");
+    try {
+      // Static stickers are WebP images. Animated/video stickers are analyzed
+      // through Telegram's still thumbnail when one is available.
+      const fileId = (!sticker.is_animated && !sticker.is_video)
+        ? sticker.file_id
+        : sticker.thumbnail?.file_id;
+      if (!fileId) {
+        return sendMessage(chatId, "Пока не могу разобрать этот анимированный стикер. Отправь, пожалуйста, обычный статичный стикер.");
+      }
+      const imageUrl = await getTelegramImage(fileId);
+      const stickerLabel = sticker.is_animated ? "анимированный стикер (по превью)" :
+        sticker.is_video ? "видеостикер (по превью)" : "стикер";
+      const promptHistory = [...history, {
+        role: "user",
+        content: [
+          { type: "text", text: "Пользователь отправил " + stickerLabel + ". Опиши, что изображено, какие эмоции или действие переданы, и какой смысл может быть у этого стикера. Отвечай естественно и кратко по-русски." },
+          { type: "image_url", image_url: { url: imageUrl } }
+        ]
+      }];
+      const answer = await askGroqVision(promptHistory);
+      history.push(
+        { role: "user", content: "Пользователь отправил стикер: " + (sticker.emoji || "без подписи") },
+        { role: "assistant", content: answer }
+      );
+      if (history.length > 40) history.splice(0, history.length - 40);
+      await sendLongMessage(chatId, answer);
+    } catch (error) {
+      console.error("Sticker analysis error:", error?.stack || error);
+      await sendMessage(chatId, "Не получилось распознать стикер. Попробуй отправить его ещё раз.");
+    }
+    return;
+  }
+
   const promptHistory = [...history, { role: "user", content: text }];
   await sendChatAction(chatId, "typing");
   let answer;
@@ -122,6 +158,43 @@ async function handleUpdate(update) {
   history.push({ role: "user", content: text }, { role: "assistant", content: answer });
   if (history.length > 40) history.splice(0, history.length - 40);
   await sendLongMessage(chatId, answer);
+}
+
+async function getTelegramImage(fileId) {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new Error("TELEGRAM_BOT_TOKEN is missing");
+  const metaResponse = await fetch(`${TELEGRAM_API}/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`);
+  const meta = await metaResponse.json();
+  if (!metaResponse.ok || !meta.ok || !meta.result?.file_path) {
+    throw new Error(meta?.description || "Telegram getFile failed");
+  }
+  if (meta.result.file_size && meta.result.file_size > 20 * 1024 * 1024) {
+    throw new Error("Sticker image exceeds Groq's 20 MB limit");
+  }
+  const fileResponse = await fetch(`${TELEGRAM_API}/file/bot${token}/${meta.result.file_path}`);
+  if (!fileResponse.ok) throw new Error("Could not download sticker from Telegram");
+  const contentType = (fileResponse.headers.get("content-type") || "image/webp").split(";")[0];
+  if (!contentType.startsWith("image/")) throw new Error("Sticker preview is not an image");
+  const bytes = Buffer.from(await fileResponse.arrayBuffer());
+  if (bytes.length > 20 * 1024 * 1024) throw new Error("Sticker image exceeds Groq's 20 MB limit");
+  return `data:${contentType};base64,${bytes.toString("base64")}`;
+}
+
+async function askGroqVision(messages) {
+  if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is missing");
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+    body: JSON.stringify({
+      model: "qwen/qwen3.8-27b",
+      messages: [{ role: "system", content: "Ты полезный ИИ-помощник. Понимай изображения и стикеры, отвечай на языке пользователя, ясно и дружелюбно." }, ...messages],
+      temperature: 0.7,
+      max_completion_tokens: 1024
+    })
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data?.error?.message || "Groq vision request failed");
+  return data?.choices?.[0]?.message?.content || "Не удалось распознать стикер.";
 }
 
 async function askGroq(messages) {
