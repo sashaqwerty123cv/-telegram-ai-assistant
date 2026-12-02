@@ -146,7 +146,7 @@ async function askGroq(messages) {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${process.env.GROQ_API_KEY}` },
     body: JSON.stringify({
-      model: "llama-3.3-70b-versatile",
+      model: "openai/gpt-oss-120b",
       messages: [{ role: "system", content: "Ты полезный ИИ-помощник. Отвечай на языке пользователя, ясно и дружелюбно." }, ...messages],
       temperature: 0.7,
       max_tokens: 2048
