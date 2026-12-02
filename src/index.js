@@ -10,7 +10,6 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/healthz")) {
     return sendJson(res, 200, { ok: true, service: "telegram-ai-assistant" });
   }
-  if (req.method === "GET" && url.pathname === "/setup") return setupWebhook(url, res);
   if (req.method === "POST" && url.pathname === "/webhook") {
     if (process.env.TELEGRAM_WEBHOOK_SECRET &&
       req.headers["x-telegram-bot-api-secret-token"] !== process.env.TELEGRAM_WEBHOOK_SECRET) {
@@ -163,4 +162,7 @@ function sendJson(res, status, data) {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(data));
 }
-server.listen(PORT, "0.0.0.0", () => console.log(`Telegram AI Assistant listening on port ${PORT}`));
+server.listen(PORT, "0.0.0.0", () => {
+  console.log(`Telegram AI Assistant listening on port ${PORT}`);
+  configureWebhook();
+});
