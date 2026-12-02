@@ -85,24 +85,24 @@ async function handleUpdate(update) {
   const userId = String(message.from.id);
   const text = message.text.trim();
   if (!text) return;
-  if (!models.has(userId)) models.set(userId, "gemini");
+  if (!models.has(userId)) models.set(userId, "groq");
   if (!histories.has(userId)) histories.set(userId, []);
 
   if (text.startsWith("/start")) {
     return sendMessage(chatId, "Привет! Я ИИ-помощник. Просто напиши сообщение, и я отвечу.\n\nКоманды:\n/help — помощь\n/model — выбрать модель\n/memory — показать память\n/clear — очистить историю");
   }
   if (text.startsWith("/help")) {
-    return sendMessage(chatId, "Я общаюсь с помощью Gemini и Groq.\n/model gemini — Gemini\n/model groq — Groq\n/memory — размер истории\n/clear — очистить историю");
+    return sendMessage(chatId, "Я работаю на Groq.\n/model — показать выбранную модель\n/memory — размер истории\n/clear — очистить историю");
   }
   if (text.startsWith("/model")) {
     const choice = text.split(/\s+/)[1]?.toLowerCase();
-    if (!choice) return sendMessage(chatId, `Сейчас выбрана модель: ${models.get(userId)}. Напиши /model gemini или /model groq.`);
-    if (!["gemini", "groq"].includes(choice)) return sendMessage(chatId, "Доступно: /model gemini или /model groq");
-    models.set(userId, choice);
-    return sendMessage(chatId, `Готово! Теперь используется модель: ${choice}.`);
+    if (!choice) return sendMessage(chatId, "Сейчас используется Groq.");
+    if (choice !== "groq") return sendMessage(chatId, "Доступна только модель Groq. Напиши /model groq.");
+    models.set(userId, "groq");
+    return sendMessage(chatId, "Готово! Теперь используется Groq.");
   }
   if (text.startsWith("/memory")) {
-    return sendMessage(chatId, `Память включена до перезапуска сервиса.\nМодель: ${models.get(userId)}\nСохранено сообщений: ${histories.get(userId).length}\n\n/clear — очистить историю`);
+    return sendMessage(chatId, `Память включена до перезапуска сервиса.\nМодель: Groq\nСохранено сообщений: ${histories.get(userId).length}\n\n/clear — очистить историю`);
   }
   if (text.startsWith("/clear")) {
     histories.set(userId, []);
@@ -114,7 +114,7 @@ async function handleUpdate(update) {
   await sendChatAction(chatId, "typing");
   let answer;
   try {
-    answer = models.get(userId) === "groq" ? await askGroq(promptHistory) : await askGemini(promptHistory);
+    answer = await askGroq(promptHistory);
   } catch (error) {
     console.error("AI provider error:", error?.message || error);
     answer = "Не получилось получить ответ от ИИ. Проверь API-ключ выбранной модели в настройках Render.";
@@ -122,22 +122,6 @@ async function handleUpdate(update) {
   history.push({ role: "user", content: text }, { role: "assistant", content: answer });
   if (history.length > 40) history.splice(0, history.length - 40);
   await sendLongMessage(chatId, answer);
-}
-
-async function askGemini(messages) {
-  if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY is missing");
-  const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(process.env.GEMINI_API_KEY), {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: "Ты полезный ИИ-помощник. Отвечай на языке пользователя, ясно и дружелюбно." }] },
-      contents: messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] })),
-      generationConfig: { temperature: 0.7, maxOutputTokens: 2048 }
-    })
-  });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data?.error?.message || "Gemini request failed");
-  return data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "Не удалось получить ответ от Gemini.";
 }
 
 async function askGroq(messages) {
