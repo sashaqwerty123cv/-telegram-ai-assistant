@@ -194,9 +194,6 @@ static async Task<SystemMetrics> CollectMetricsAsync()
     return new SystemMetrics(cpuPercent, memoryUsedGb, memoryTotalGb, diskFreeGb, diskTotalGb);
 }
 
-sealed record SystemMetrics(double? CpuPercent, double? MemoryUsedGb, double? MemoryTotalGb,
-    double? DiskFreeGb, double? DiskTotalGb);
-
 static Bitmap CaptureScreen()
 {
     var bounds = Screen.PrimaryScreen?.Bounds
@@ -280,3 +277,6 @@ sealed class PcCommand
     public string id { get; set; } = "";
     public string type { get; set; } = "";
 }
+
+sealed record SystemMetrics(double? CpuPercent, double? MemoryUsedGb, double? MemoryTotalGb,
+    double? DiskFreeGb, double? DiskTotalGb);
