@@ -234,8 +234,9 @@ try {
     start.ArgumentList.Add(exePath);
     start.ArgumentList.Add("-TaskName");
     start.ArgumentList.Add("Telegram PC Agent");
-    System.Diagnostics.Process.Start(start)
-        ?? throw new InvalidOperationException("Не удалось запустить помощник обновления.");
+    var updaterProcess = System.Diagnostics.Process.Start(start);
+    if (updaterProcess is null)
+        throw new InvalidOperationException("Не удалось запустить помощник обновления.");
 }
 
 static async Task<SystemMetrics> CollectMetricsAsync()
