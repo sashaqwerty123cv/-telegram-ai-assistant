@@ -211,7 +211,8 @@ try {
     if (Test-Path $backup) { Copy-Item -LiteralPath $backup -Destination $Target -Force }
     Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     throw
-}""";
+}
+""";
     await File.WriteAllTextAsync(scriptPath, updaterScript, ct);
 
     var start = new System.Diagnostics.ProcessStartInfo
