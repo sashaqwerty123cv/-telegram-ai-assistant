@@ -8,9 +8,6 @@ on:
       - "pc-agent/**"
       - ".github/workflows/pc-agent-release.yml"
   workflow_dispatch:
-  push:
-    tags:
-      - "pc-agent-v*"
 
 permissions:
   contents: write
