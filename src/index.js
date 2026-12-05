@@ -9,6 +9,7 @@ let pcLastSeen = 0;
 let pcInfo = null;
 const pcPairCodes = new Map();
 const pairRequestLimits = new Map();
+const pcCommands = new Map();
 
 
 function secretMatches(received, expected) {
@@ -71,7 +72,7 @@ const server = http.createServer(async (req, res) => {
     let device;
     try { device = JSON.parse(Buffer.from(tokenParts[0], "base64url").toString("utf8")); }
     catch { return sendJson(res, 401, { ok: false, error: "Unauthorized" }); }
-    if (!device?.userId || !device?.nonce)
+    if (!device?.userId || !device?.nonce || !process.env.PC_AGENT_ALLOWED_USER_ID || device.userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendJson(res, 401, { ok: false, error: "Unauthorized" });
     try {
       const data = await readJson(req);
@@ -85,6 +86,48 @@ const server = http.createServer(async (req, res) => {
     } catch {
       return sendJson(res, 400, { ok: false, error: "Invalid heartbeat" });
     }
+  }
+  if (req.method === "POST" && url.pathname.startsWith("/pc/")) {
+    const device = verifyPcToken(req.headers.authorization);
+    if (!device) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+    if (url.pathname === "/pc/commands") {
+      const queue = pcCommands.get(device.userId) || [];
+      pcCommands.set(device.userId, []);
+      return sendJson(res, 200, { ok: true, commands: queue });
+    }
+    if (url.pathname === "/pc/result") {
+      try {
+        const data = await readJson(req);
+        if (typeof data.commandId !== "string" || typeof data.ok !== "boolean")
+          return sendJson(res, 400, { ok: false, error: "Invalid command result" });
+        await sendMessage(device.userId, data.ok
+          ? (data.type === "lock" ? "🔒 Компьютер заблокирован." : "Команда выполнена.")
+          : `Не удалось выполнить команду: ${String(data.message || "ошибка").slice(0, 300)}`);
+        return sendJson(res, 200, { ok: true });
+      } catch {
+        return sendJson(res, 400, { ok: false, error: "Invalid command result" });
+      }
+    }
+    if (url.pathname === "/pc/screenshot") {
+      try {
+        const bytes = await readBuffer(req, 8 * 1024 * 1024);
+        if (!bytes.length) return sendJson(res, 400, { ok: false, error: "Empty screenshot" });
+        const form = new FormData();
+        form.append("chat_id", device.userId);
+        form.append("caption", "📸 Скриншот твоего компьютера");
+        form.append("photo", new Blob([bytes], { type: "image/png" }), "desktop.png");
+        const response = await fetch(`${TELEGRAM_API}/bot${process.env.TELEGRAM_BOT_TOKEN}/sendPhoto`, {
+          method: "POST", body: form
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) return sendJson(res, 502, { ok: false, error: "Telegram could not send screenshot" });
+        return sendJson(res, 200, { ok: true });
+      } catch (error) {
+        console.error("Screenshot upload failed:", error?.message || error);
+        return sendJson(res, 400, { ok: false, error: "Screenshot upload failed" });
+      }
+    }
+    return sendJson(res, 404, { ok: false, error: "Not found" });
   }
   if (req.method === "POST" && url.pathname === "/webhook") {
     if (process.env.TELEGRAM_WEBHOOK_SECRET &&
@@ -180,13 +223,27 @@ async function handleUpdate(update) {
     });
     return sendMessage(chatId, `Код привязки: ${code}\nВведи его в окне PC Agent на компьютере. Код действует 5 минут.`);
   }
-  if (text.startsWith("/pc")) {
+  if (text === "/pc" || text.startsWith("/pc@")) {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
     const age = pcLastSeen ? Math.floor((Date.now() - pcLastSeen) / 1000) : Infinity;
     if (age > 45) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и запущен ли агент.");
     const uptime = pcInfo?.uptimeSeconds == null ? "" : `\\nВремя работы: ${Math.floor(pcInfo.uptimeSeconds / 3600)} ч.`;
     return sendMessage(chatId, `ПК в сети 🟢\\nИмя: ${pcInfo?.hostname || "Windows PC"}\\nСистема: ${pcInfo?.os || "Windows"}${uptime}\\nСвязь: ${age} сек. назад`);
+  }
+  if (text.startsWith("/pc_screen")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и выполнен ли вход в Windows.");
+    enqueuePcCommand(userId, "screenshot");
+    return sendMessage(chatId, "📸 Запросил скриншот. Сейчас пришлю его сюда.");
+  }
+  if (text.startsWith("/pc_lock")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и выполнен ли вход в Windows.");
+    enqueuePcCommand(userId, "lock");
+    return sendMessage(chatId, "🔒 Отправил команду блокировки компьютера.");
   }
   if (text.startsWith("/start")) {
     return sendMessage(chatId, "Привет! Я ИИ-помощник. Просто напиши сообщение, и я отвечу.\n\nКоманды:\n/help — помощь\n/model — выбрать модель\n/memory — показать память\n/clear — очистить историю");
@@ -257,6 +314,45 @@ async function handleUpdate(update) {
   history.push({ role: "user", content: text }, { role: "assistant", content: answer });
   if (history.length > 40) history.splice(0, history.length - 40);
   await sendLongMessage(chatId, answer);
+}
+
+function verifyPcToken(authorization) {
+  const received = typeof authorization === "string" && authorization.startsWith("Bearer ")
+    ? authorization.slice(7) : "";
+  const parts = received.split(".");
+  if (parts.length !== 2 || !process.env.TELEGRAM_BOT_TOKEN) return null;
+  const expected = createHmac("sha256", process.env.TELEGRAM_BOT_TOKEN).update(parts[0]).digest();
+  const supplied = Buffer.from(parts[1], "base64url");
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return null;
+  try {
+    const device = JSON.parse(Buffer.from(parts[0], "base64url").toString("utf8"));
+    if (!device?.userId || !device?.nonce ||
+        !process.env.PC_AGENT_ALLOWED_USER_ID ||
+        device.userId !== process.env.PC_AGENT_ALLOWED_USER_ID) return null;
+    return device;
+  } catch { return null; }
+}
+function isPcOnline() {
+  return pcLastSeen > 0 && Date.now() - pcLastSeen <= 45_000;
+}
+function enqueuePcCommand(userId, type) {
+  const queue = pcCommands.get(userId) || [];
+  if (queue.length >= 5) queue.shift();
+  queue.push({ id: randomBytes(8).toString("hex"), type });
+  pcCommands.set(userId, queue);
+}
+function readBuffer(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let size = 0;
+    req.on("data", chunk => {
+      size += chunk.length;
+      if (size > maxBytes) { reject(new Error("Request body too large")); req.destroy(); }
+      else chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
 }
 
 async function getTelegramImage(fileId) {
