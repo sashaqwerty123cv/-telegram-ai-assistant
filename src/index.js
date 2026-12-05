@@ -1,14 +1,43 @@
 import http from "node:http";
+import { timingSafeEqual } from "node:crypto";
 
 const PORT = Number(process.env.PORT || 10000);
 const TELEGRAM_API = "https://api.telegram.org";
 const histories = new Map();
 const models = new Map();
+let pcLastSeen = 0;
+let pcInfo = null;
+
+function secretMatches(received, expected) {
+  if (typeof received !== "string" || typeof expected !== "string") return false;
+  const a = Buffer.from(received);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://localhost");
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/healthz")) {
     return sendJson(res, 200, { ok: true, service: "telegram-ai-assistant" });
+  }
+  if (req.method === "POST" && url.pathname === "/pc/heartbeat") {
+    const expected = process.env.PC_AGENT_SECRET;
+    const received = req.headers.authorization?.startsWith("Bearer ")
+      ? req.headers.authorization.slice(7) : "";
+    if (!expected || !secretMatches(received, expected))
+      return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+    try {
+      const data = await readJson(req);
+      pcInfo = {
+        hostname: String(data.hostname || "Windows PC").slice(0, 100),
+        os: String(data.os || "Windows").slice(0, 100),
+        uptimeSeconds: Number.isFinite(data.uptimeSeconds) ? Math.max(0, data.uptimeSeconds) : null
+      };
+      pcLastSeen = Date.now();
+      return sendJson(res, 200, { ok: true });
+    } catch {
+      return sendJson(res, 400, { ok: false, error: "Invalid heartbeat" });
+    }
   }
   if (req.method === "POST" && url.pathname === "/webhook") {
     if (process.env.TELEGRAM_WEBHOOK_SECRET &&
@@ -89,6 +118,17 @@ async function handleUpdate(update) {
   if (!models.has(userId)) models.set(userId, "groq");
   if (!histories.has(userId)) histories.set(userId, []);
 
+  if (text.startsWith("/id")) {
+    return sendMessage(chatId, `Твой Telegram ID: ${userId}`);
+  }
+  if (text.startsWith("/pc")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    const age = pcLastSeen ? Math.floor((Date.now() - pcLastSeen) / 1000) : Infinity;
+    if (age > 45) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и запущен ли агент.");
+    const uptime = pcInfo?.uptimeSeconds == null ? "" : `\\nВремя работы: ${Math.floor(pcInfo.uptimeSeconds / 3600)} ч.`;
+    return sendMessage(chatId, `ПК в сети 🟢\\nИмя: ${pcInfo?.hostname || "Windows PC"}\\nСистема: ${pcInfo?.os || "Windows"}${uptime}\\nСвязь: ${age} сек. назад`);
+  }
   if (text.startsWith("/start")) {
     return sendMessage(chatId, "Привет! Я ИИ-помощник. Просто напиши сообщение, и я отвечу.\n\nКоманды:\n/help — помощь\n/model — выбрать модель\n/memory — показать память\n/clear — очистить историю");
   }
