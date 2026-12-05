@@ -8,6 +8,7 @@ const models = new Map();
 let pcLastSeen = 0;
 let pcInfo = null;
 const pcPairCodes = new Map();
+const pairRequestLimits = new Map();
 
 
 function secretMatches(received, expected) {
@@ -23,6 +24,13 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 200, { ok: true, service: "telegram-ai-assistant" });
   }
   if (req.method === "POST" && url.pathname === "/pc/pair") {
+    const now = Date.now();
+    const clientKey = req.socket.remoteAddress || "unknown";
+    const attempts = (pairRequestLimits.get(clientKey) || []).filter(time => now - time < 60_000);
+    if (attempts.length >= 12)
+      return sendJson(res, 429, { ok: false, error: "Too many pairing attempts. Try again in a minute." });
+    attempts.push(now);
+    pairRequestLimits.set(clientKey, attempts);
     try {
       const data = await readJson(req);
       const code = String(data.code || "").trim();
@@ -163,6 +171,9 @@ async function handleUpdate(update) {
   if (text.startsWith("/pair")) {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Привязка ПК для этого аккаунта не разрешена.");
+    for (const [hash, pending] of pcPairCodes) {
+      if (pending.userId === userId || pending.expiresAt < Date.now()) pcPairCodes.delete(hash);
+    }
     const code = String(randomInt(100000, 1000000));
     pcPairCodes.set(createHash("sha256").update(code).digest("hex"), {
       userId, expiresAt: Date.now() + 5 * 60 * 1000
