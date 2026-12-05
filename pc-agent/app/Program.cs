@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Windows.Forms;
 using System.Drawing;
 using System.Drawing.Imaging;
+using System.Diagnostics;
 
 Console.Title = "Telegram PC Agent";
 
@@ -141,6 +142,13 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
                 if (!NativeMethods.LockWorkStation())
                     throw new InvalidOperationException("Windows не смогла заблокировать рабочую станцию.");
                 break;
+            case "launch:chrome":
+            case "launch:discord":
+            case "launch:steam":
+            case "launch:notepad":
+            case "launch:calculator":
+                LaunchAllowedApp(command.type["launch:".Length..]);
+                break;
             default:
                 throw new InvalidOperationException("Неизвестная команда.");
         }
@@ -154,7 +162,69 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
     }
 }
 
+static void LaunchAllowedApp(string appId)
+{
+    var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+    var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+    var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+
+    ProcessStartInfo StartInfo(string file, string? arguments = null) => new()
+    {
+        FileName = file,
+        Arguments = arguments ?? "",
+        UseShellExecute = true
+    };
+
+    Process? process = appId switch
+    {
+        "notepad" => Process.Start(StartInfo("notepad.exe")),
+        "calculator" => Process.Start(StartInfo("calc.exe")),
+        "chrome" => StartFirstExisting(new[]
+        {
+            Path.Combine(programFiles, "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(programFilesX86, "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(local, "Google", "Chrome", "Application", "chrome.exe")
+        }, "chrome.exe"),
+        "steam" => StartFirstExisting(new[]
+        {
+            Path.Combine(programFilesX86, "Steam", "steam.exe"),
+            Path.Combine(programFiles, "Steam", "steam.exe")
+        }),
+        "discord" => StartFirstExisting(new[]
+        {
+            Path.Combine(local, "Discord", "Update.exe")
+        }, null, "--processStart Discord.exe"),
+        _ => throw new InvalidOperationException("Приложение не входит в список разрешённых.")
+    };
+
+    if (process is null)
+        throw new InvalidOperationException("Программа не найдена. Возможно, она не установлена.");
+}
+
+static Process? StartFirstExisting(IEnumerable<string> paths, string? fallback = null, string? arguments = null)
+{
+    foreach (var path in paths)
+        if (File.Exists(path))
+            return Process.Start(new ProcessStartInfo
+            {
+                FileName = path,
+                Arguments = arguments ?? "",
+                UseShellExecute = true
+            });
+
+    if (fallback is not null)
+        return Process.Start(new ProcessStartInfo
+        {
+            FileName = fallback,
+            Arguments = arguments ?? "",
+            UseShellExecute = true
+        });
+
+    return null;
+}
+
 static async Task<SystemMetrics> CollectMetricsAsync()
+{
 {
     var cpuBefore = NativeMethods.ReadCpuTimes();
     await Task.Delay(350);
