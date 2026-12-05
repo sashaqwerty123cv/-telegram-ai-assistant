@@ -75,11 +75,17 @@ while (!stop.IsCancellationRequested)
     {
         if (DateTime.UtcNow - lastHeartbeat >= TimeSpan.FromSeconds(15))
         {
+            var metrics = await CollectMetricsAsync();
             var heartbeat = new
             {
                 hostname = Environment.MachineName,
                 os = $"Windows {Environment.OSVersion.Version}",
-                uptimeSeconds = Environment.TickCount64 / 1000
+                uptimeSeconds = Environment.TickCount64 / 1000,
+                cpuPercent = metrics.CpuPercent,
+                memoryUsedGb = metrics.MemoryUsedGb,
+                memoryTotalGb = metrics.MemoryTotalGb,
+                diskFreeGb = metrics.DiskFreeGb,
+                diskTotalGb = metrics.DiskTotalGb
             };
             using var response = await http.PostAsJsonAsync(
                 $"{baseUrl}/pc/heartbeat", heartbeat, stop.Token);
@@ -148,6 +154,49 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
     }
 }
 
+static async Task<SystemMetrics> CollectMetricsAsync()
+{
+    var cpuBefore = NativeMethods.ReadCpuTimes();
+    await Task.Delay(350);
+    var cpuAfter = NativeMethods.ReadCpuTimes();
+    double? cpuPercent = null;
+    if (cpuBefore is not null && cpuAfter is not null)
+    {
+        var total = (cpuAfter.Value.Kernel + cpuAfter.Value.User) -
+                    (cpuBefore.Value.Kernel + cpuBefore.Value.User);
+        var idle = cpuAfter.Value.Idle - cpuBefore.Value.Idle;
+        if (total > 0 && total >= idle)
+            cpuPercent = Math.Clamp((double)(total - idle) * 100d / total, 0d, 100d);
+    }
+
+    var memory = new NativeMethods.MemoryStatusEx { Length = (uint)Marshal.SizeOf<NativeMethods.MemoryStatusEx>() };
+    double? memoryTotalGb = null;
+    double? memoryUsedGb = null;
+    if (NativeMethods.GlobalMemoryStatusEx(ref memory))
+    {
+        memoryTotalGb = memory.TotalPhys / 1073741824d;
+        memoryUsedGb = (memory.TotalPhys - memory.AvailPhys) / 1073741824d;
+    }
+
+    double? diskFreeGb = null;
+    double? diskTotalGb = null;
+    try
+    {
+        var drive = new DriveInfo("C:\\");
+        if (drive.IsReady)
+        {
+            diskFreeGb = drive.AvailableFreeSpace / 1073741824d;
+            diskTotalGb = drive.TotalSize / 1073741824d;
+        }
+    }
+    catch { }
+
+    return new SystemMetrics(cpuPercent, memoryUsedGb, memoryTotalGb, diskFreeGb, diskTotalGb);
+}
+
+sealed record SystemMetrics(double? CpuPercent, double? MemoryUsedGb, double? MemoryTotalGb,
+    double? DiskFreeGb, double? DiskTotalGb);
+
 static Bitmap CaptureScreen()
 {
     var bounds = Screen.PrimaryScreen?.Bounds
@@ -173,6 +222,44 @@ static async Task SendResultAsync(HttpClient http, string baseUrl, PcCommand com
 
 static class NativeMethods
 {
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FileTime
+    {
+        public uint Low;
+        public uint High;
+        public ulong ToUInt64() => ((ulong)High << 32) | Low;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    internal struct MemoryStatusEx
+    {
+        public uint Length;
+        public uint MemoryLoad;
+        public ulong TotalPhys;
+        public ulong AvailPhys;
+        public ulong TotalPageFile;
+        public ulong AvailPageFile;
+        public ulong TotalVirtual;
+        public ulong AvailVirtual;
+        public ulong AvailExtendedVirtual;
+    }
+
+    internal readonly record struct CpuTimes(ulong Idle, ulong Kernel, ulong User);
+
+    internal static CpuTimes? ReadCpuTimes()
+    {
+        if (!GetSystemTimes(out var idle, out var kernel, out var user)) return null;
+        return new CpuTimes(idle.ToUInt64(), kernel.ToUInt64(), user.ToUInt64());
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetSystemTimes(out FileTime idle, out FileTime kernel, out FileTime user);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool LockWorkStation();
