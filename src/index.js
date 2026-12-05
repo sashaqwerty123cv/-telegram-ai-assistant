@@ -106,7 +106,8 @@ const server = http.createServer(async (req, res) => {
         if (typeof data.commandId !== "string" || typeof data.ok !== "boolean")
           return sendJson(res, 400, { ok: false, error: "Invalid command result" });
         await sendMessage(device.userId, data.ok
-          ? (data.type === "lock" ? "🔒 Компьютер заблокирован." : "Команда выполнена.")
+          ? (data.type === "lock" ? "🔒 Компьютер заблокирован." :
+            data.type === "update" ? "⬆️ Обновление агента запущено. Он скоро снова появится в сети." : "Команда выполнена.")
           : `Не удалось выполнить команду: ${String(data.message || "ошибка").slice(0, 300)}`);
         return sendJson(res, 200, { ok: true });
       } catch {
@@ -243,6 +244,13 @@ async function handleUpdate(update) {
     enqueuePcCommand(userId, "screenshot");
     return sendMessage(chatId, "📸 Запросил скриншот. Сейчас пришлю его сюда.");
   }
+  if (text === "⬆️ Обновить агента" || text.startsWith("/pc_update")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+    enqueuePcCommand(userId, "update");
+    return sendMessage(chatId, "⬆️ Отправил запрос на безопасное обновление агента. ПК перезапустит агент автоматически.");
+  }
   if (text.startsWith("/pc_lock") || text === "🔒 Заблокировать") {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
@@ -355,7 +363,8 @@ function pcKeyboard() {
   return {
     keyboard: [
       [{ text: "📊 Характеристики" }, { text: "📸 Скриншот" }],
-      [{ text: "🔒 Заблокировать" }, { text: "🔄 Обновить" }]
+      [{ text: "🔒 Заблокировать" }, { text: "🔄 Обновить" }],
+      [{ text: "⬆️ Обновить агента" }]
     ],
     resize_keyboard: true,
     is_persistent: true
