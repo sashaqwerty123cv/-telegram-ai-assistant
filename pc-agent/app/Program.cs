@@ -132,7 +132,7 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
         }
                 break;
             case "lock":
-                if (!LockWorkStation())
+                if (!NativeMethods.LockWorkStation())
                     throw new InvalidOperationException("Windows не смогла заблокировать рабочую станцию.");
                 break;
             default:
@@ -171,9 +171,12 @@ static async Task SendResultAsync(HttpClient http, string baseUrl, PcCommand com
     response.EnsureSuccessStatusCode();
 }
 
-[DllImport("user32.dll", SetLastError = true)]
-[return: MarshalAs(UnmanagedType.Bool)]
-static extern bool LockWorkStation();
+static class NativeMethods
+{
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool LockWorkStation();
+}
 
 sealed class PairResponse
 {
