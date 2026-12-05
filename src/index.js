@@ -79,7 +79,12 @@ const server = http.createServer(async (req, res) => {
       pcInfo = {
         hostname: String(data.hostname || device.hostname || "Windows PC").slice(0, 100),
         os: String(data.os || "Windows").slice(0, 100),
-        uptimeSeconds: Number.isFinite(data.uptimeSeconds) ? Math.max(0, data.uptimeSeconds) : null
+        uptimeSeconds: Number.isFinite(data.uptimeSeconds) ? Math.max(0, data.uptimeSeconds) : null,
+        cpuPercent: finiteMetric(data.cpuPercent, 0, 100),
+        memoryUsedGb: finiteMetric(data.memoryUsedGb, 0, 4096),
+        memoryTotalGb: finiteMetric(data.memoryTotalGb, 0, 4096),
+        diskFreeGb: finiteMetric(data.diskFreeGb, 0, 1_000_000),
+        diskTotalGb: finiteMetric(data.diskTotalGb, 0, 1_000_000)
       };
       pcLastSeen = Date.now();
       return sendJson(res, 200, { ok: true });
@@ -223,27 +228,38 @@ async function handleUpdate(update) {
     });
     return sendMessage(chatId, `Код привязки: ${code}\nВведи его в окне PC Agent на компьютере. Код действует 5 минут.`);
   }
-  if (text === "/pc" || text.startsWith("/pc@")) {
+  if (text === "/pc" || text.startsWith("/pc@") || text === "🔄 Обновить") {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
     const age = pcLastSeen ? Math.floor((Date.now() - pcLastSeen) / 1000) : Infinity;
     if (age > 45) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и запущен ли агент.");
     const uptime = pcInfo?.uptimeSeconds == null ? "" : `\\nВремя работы: ${Math.floor(pcInfo.uptimeSeconds / 3600)} ч.`;
-    return sendMessage(chatId, `ПК в сети 🟢\\nИмя: ${pcInfo?.hostname || "Windows PC"}\\nСистема: ${pcInfo?.os || "Windows"}${uptime}\\nСвязь: ${age} сек. назад`);
+    return sendMessage(chatId, `ПК в сети 🟢\\nИмя: ${pcInfo?.hostname || "Windows PC"}\\nСистема: ${pcInfo?.os || "Windows"}${uptime}\\nСвязь: ${age} сек. назад`, pcKeyboard());
   }
-  if (text.startsWith("/pc_screen")) {
+  if (text.startsWith("/pc_screen") || text === "📸 Скриншот") {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
     if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и выполнен ли вход в Windows.");
     enqueuePcCommand(userId, "screenshot");
     return sendMessage(chatId, "📸 Запросил скриншот. Сейчас пришлю его сюда.");
   }
-  if (text.startsWith("/pc_lock")) {
+  if (text.startsWith("/pc_lock") || text === "🔒 Заблокировать") {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
     if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и выполнен ли вход в Windows.");
     enqueuePcCommand(userId, "lock");
     return sendMessage(chatId, "🔒 Отправил команду блокировки компьютера.");
+  }
+  if (text === "📊 Характеристики" || text.startsWith("/pc_info")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и выполнен ли вход в Windows.");
+    const info = pcInfo || {};
+    const gb = value => Number.isFinite(value) ? value.toFixed(1) : "н/д";
+    const uptimeHours = Number.isFinite(info.uptimeSeconds) ? Math.floor(info.uptimeSeconds / 3600) : null;
+    return sendMessage(chatId,
+      `📊 Характеристики ${info.hostname || "ПК"}\\nПроцессор: ${gb(info.cpuPercent)}%\\nОЗУ: ${gb(info.memoryUsedGb)} / ${gb(info.memoryTotalGb)} ГБ\\nДиск C: свободно ${gb(info.diskFreeGb)} из ${gb(info.diskTotalGb)} ГБ\\nВремя работы: ${uptimeHours == null ? "н/д" : uptimeHours + " ч."}`,
+      pcKeyboard());
   }
   if (text.startsWith("/start")) {
     return sendMessage(chatId, "Привет! Я ИИ-помощник. Просто напиши сообщение, и я отвечу.\n\nКоманды:\n/help — помощь\n/model — выбрать модель\n/memory — показать память\n/clear — очистить историю");
@@ -331,6 +347,19 @@ function verifyPcToken(authorization) {
         device.userId !== process.env.PC_AGENT_ALLOWED_USER_ID) return null;
     return device;
   } catch { return null; }
+}
+function finiteMetric(value, min, max) {
+  return Number.isFinite(value) && value >= min && value <= max ? value : null;
+}
+function pcKeyboard() {
+  return {
+    keyboard: [
+      [{ text: "📊 Характеристики" }, { text: "📸 Скриншот" }],
+      [{ text: "🔒 Заблокировать" }, { text: "🔄 Обновить" }]
+    ],
+    resize_keyboard: true,
+    is_persistent: true
+  };
 }
 function isPcOnline() {
   return pcLastSeen > 0 && Date.now() - pcLastSeen <= 45_000;
@@ -428,11 +457,11 @@ async function askGroq(messages) {
   return data?.choices?.[0]?.message?.content || "Не удалось получить ответ от Groq.";
 }
 
-async function sendMessage(chatId, text) {
+async function sendMessage(chatId, text, replyMarkup = null) {
   if (!process.env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is missing");
   const response = await fetch(`${TELEGRAM_API}/bot${process.env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text })
+    body: JSON.stringify({ chat_id: chatId, text, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) })
   });
   if (!response.ok) console.error("Telegram sendMessage failed:", await response.text());
 }
