@@ -223,7 +223,7 @@ async function handleUpdate(update) {
     });
     return sendMessage(chatId, `Код привязки: ${code}\nВведи его в окне PC Agent на компьютере. Код действует 5 минут.`);
   }
-  if (text.startsWith("/pc")) {
+  if (text === "/pc" || text.startsWith("/pc@")) {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
     const age = pcLastSeen ? Math.floor((Date.now() - pcLastSeen) / 1000) : Infinity;
