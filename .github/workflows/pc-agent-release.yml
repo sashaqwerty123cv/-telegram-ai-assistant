@@ -1,0 +1,46 @@
+name: Build and publish Windows PC Agent
+
+on:
+  push:
+    tags:
+      - "pc-agent-v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Publish self-contained Windows agent
+        shell: pwsh
+        run: dotnet publish pc-agent/app/PcAgent.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+
+      - name: Package release
+        shell: pwsh
+        run: |
+          Compress-Archive -Path publish/PcAgent.exe -DestinationPath PcAgent-win-x64.zip -Force
+          $hash = (Get-FileHash PcAgent-win-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  PcAgent-win-x64.zip" | Set-Content PcAgent-win-x64.zip.sha256 -NoNewline
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            $tag = "pc-agent-v${{ github.run_number }}"
+            git tag $tag
+            git push origin $tag
+          }
+          gh release create $tag PcAgent-win-x64.zip PcAgent-win-x64.zip.sha256 --title "Windows PC Agent $tag" --generate-notes
