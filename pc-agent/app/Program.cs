@@ -189,7 +189,7 @@ static async Task PrepareAndLaunchUpdateAsync(CancellationToken ct)
     var exePath = Path.Combine(appDir, "PcAgent.exe");
     await File.WriteAllBytesAsync(archivePath, zipBytes, ct);
 
-    const string updaterScript = @"
+    const string updaterScript = """
 param([int]$WaitPid, [string]$Archive, [string]$Target, [string]$TaskName)
 $ErrorActionPreference = 'Stop'
 $backup = "$Target.backup"
@@ -211,7 +211,8 @@ try {
     if (Test-Path $backup) { Copy-Item -LiteralPath $backup -Destination $Target -Force }
     Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
     throw
-}";
+}
+""";
     await File.WriteAllTextAsync(scriptPath, updaterScript, ct);
 
     var start = new System.Diagnostics.ProcessStartInfo
@@ -233,8 +234,9 @@ try {
     start.ArgumentList.Add(exePath);
     start.ArgumentList.Add("-TaskName");
     start.ArgumentList.Add("Telegram PC Agent");
-    System.Diagnostics.Process.Start(start)
-        ?? throw new InvalidOperationException("Не удалось запустить помощник обновления.");
+    var updaterProcess = System.Diagnostics.Process.Start(start);
+    if (updaterProcess is null)
+        throw new InvalidOperationException("Не удалось запустить помощник обновления.");
 }
 
 static async Task<SystemMetrics> CollectMetricsAsync()
