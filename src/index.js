@@ -243,6 +243,29 @@ async function handleUpdate(update) {
     enqueuePcCommand(userId, "screenshot");
     return sendMessage(chatId, "📸 Запросил скриншот. Сейчас пришлю его сюда.");
   }
+  if (text === "🚀 Программы") {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+    return sendMessage(chatId, "Выбери программу для запуска:", pcAppsKeyboard());
+  }
+  const appButtons = {
+    "🌐 Chrome": "chrome",
+    "💬 Discord": "discord",
+    "🎮 Steam": "steam",
+    "📝 Блокнот": "notepad",
+    "🧮 Калькулятор": "calculator"
+  };
+  if (appButtons[text]) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+    enqueuePcCommand(userId, "launch:" + appButtons[text]);
+    return sendMessage(chatId, "🚀 Отправил команду запуска: " + text + ". Жду подтверждения от ПК…", pcAppsKeyboard());
+  }
+  if (text === "⬅️ Меню ПК") {
+    return sendMessage(chatId, "Меню компьютера:", pcKeyboard());
+  }
   if (text.startsWith("/pc_lock") || text === "🔒 Заблокировать") {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
       return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
@@ -355,7 +378,19 @@ function pcKeyboard() {
   return {
     keyboard: [
       [{ text: "📊 Характеристики" }, { text: "📸 Скриншот" }],
-      [{ text: "🔒 Заблокировать" }, { text: "🔄 Обновить" }]
+      [{ text: "🚀 Программы" }, { text: "🔒 Заблокировать" }],
+      [{ text: "🔄 Обновить" }]
+    ],
+    resize_keyboard: true,
+    is_persistent: true
+  };
+}
+function pcAppsKeyboard() {
+  return {
+    keyboard: [
+      [{ text: "🌐 Chrome" }, { text: "💬 Discord" }],
+      [{ text: "🎮 Steam" }, { text: "📝 Блокнот" }],
+      [{ text: "🧮 Калькулятор" }, { text: "⬅️ Меню ПК" }]
     ],
     resize_keyboard: true,
     is_persistent: true
