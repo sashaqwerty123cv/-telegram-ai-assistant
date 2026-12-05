@@ -2,9 +2,15 @@ name: Build and publish Windows PC Agent
 
 on:
   push:
+    branches:
+      - main
+    paths:
+      - "pc-agent/**"
+      - ".github/workflows/pc-agent-release.yml"
+  workflow_dispatch:
+  push:
     tags:
       - "pc-agent-v*"
-  workflow_dispatch:
 
 permissions:
   contents: write
@@ -38,9 +44,7 @@ jobs:
         shell: pwsh
         run: |
           $tag = "${{ github.ref_name }}"
-          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+          if ("${{ github.event_name }}" -ne "push" -or "${{ github.ref_type }}" -ne "tag") {
             $tag = "pc-agent-v${{ github.run_number }}"
-            git tag $tag
-            git push origin $tag
           }
           gh release create $tag PcAgent-win-x64.zip PcAgent-win-x64.zip.sha256 --title "Windows PC Agent $tag" --generate-notes
