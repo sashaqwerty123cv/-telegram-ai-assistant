@@ -141,6 +141,11 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
                 if (!NativeMethods.LockWorkStation())
                     throw new InvalidOperationException("Windows не смогла заблокировать рабочую станцию.");
                 break;
+            case "update":
+                await PrepareAndLaunchUpdateAsync(ct);
+                await SendResultAsync(http, baseUrl, command, true, "Обновление запущено", ct);
+                Environment.Exit(0);
+                break;
             default:
                 throw new InvalidOperationException("Неизвестная команда.");
         }
@@ -152,6 +157,84 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
     {
         await SendResultAsync(http, baseUrl, command, false, ex.Message, ct);
     }
+}
+
+static async Task PrepareAndLaunchUpdateAsync(CancellationToken ct)
+{
+    const string releaseApi = "https://api.github.com/repos/sashaqwerty123cv/-telegram-ai-assistant/releases/latest";
+    using var request = new HttpRequestMessage(HttpMethod.Get, releaseApi);
+    request.Headers.UserAgent.ParseAdd("TelegramPcAgent");
+    using var response = await new HttpClient().SendAsync(request, ct);
+    response.EnsureSuccessStatusCode();
+    var release = await response.Content.ReadFromJsonAsync<GitHubRelease>(cancellationToken: ct)
+        ?? throw new InvalidOperationException("GitHub не вернул данные релиза.");
+
+    var zipAsset = release.assets?.FirstOrDefault(a => a.name == "PcAgent-win-x64.zip")
+        ?? throw new InvalidOperationException("В релизе нет PcAgent-win-x64.zip.");
+    var hashAsset = release.assets?.FirstOrDefault(a => a.name == "PcAgent-win-x64.zip.sha256")
+        ?? throw new InvalidOperationException("В релизе нет файла контрольной суммы.");
+
+    using var downloadClient = new HttpClient();
+    downloadClient.DefaultRequestHeaders.UserAgent.ParseAdd("TelegramPcAgent");
+    var zipBytes = await downloadClient.GetByteArrayAsync(zipAsset.browser_download_url, ct);
+    var hashText = await downloadClient.GetStringAsync(hashAsset.browser_download_url, ct);
+    var expectedHash = hashText.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0];
+    var actualHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(zipBytes));
+    if (!string.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
+        throw new InvalidOperationException("Проверка SHA-256 не прошла. Обновление отменено.");
+
+    var appDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+    var archivePath = Path.Combine(appDir, "PcAgent-update.zip");
+    var scriptPath = Path.Combine(appDir, "apply-update.ps1");
+    var exePath = Path.Combine(appDir, "PcAgent.exe");
+    await File.WriteAllBytesAsync(archivePath, zipBytes, ct);
+
+    const string updaterScript = @"
+param([int]$WaitPid, [string]$Archive, [string]$Target, [string]$TaskName)
+$ErrorActionPreference = 'Stop'
+$backup = "$Target.backup"
+$temp = "$Archive.extract"
+try {
+    Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    while (Get-Process -Id $WaitPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }
+    Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
+    Expand-Archive -LiteralPath $Archive -DestinationPath $temp -Force
+    $source = Join-Path $temp 'PcAgent.exe'
+    if (-not (Test-Path $source)) { throw 'PcAgent.exe missing in release archive' }
+    Copy-Item -LiteralPath $Target -Destination $backup -Force
+    Copy-Item -LiteralPath $source -Destination $Target -Force
+    Start-ScheduledTask -TaskName $TaskName
+    Remove-Item -Force $backup -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force $temp -ErrorAction SilentlyContinue
+    Remove-Item -Force $Archive -ErrorAction SilentlyContinue
+} catch {
+    if (Test-Path $backup) { Copy-Item -LiteralPath $backup -Destination $Target -Force }
+    Start-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+    throw
+}";
+    await File.WriteAllTextAsync(scriptPath, updaterScript, ct);
+
+    var start = new System.Diagnostics.ProcessStartInfo
+    {
+        FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe"),
+        UseShellExecute = false,
+        CreateNoWindow = true
+    };
+    start.ArgumentList.Add("-NoProfile");
+    start.ArgumentList.Add("-ExecutionPolicy");
+    start.ArgumentList.Add("Bypass");
+    start.ArgumentList.Add("-File");
+    start.ArgumentList.Add(scriptPath);
+    start.ArgumentList.Add("-WaitPid");
+    start.ArgumentList.Add(Environment.ProcessId.ToString());
+    start.ArgumentList.Add("-Archive");
+    start.ArgumentList.Add(archivePath);
+    start.ArgumentList.Add("-Target");
+    start.ArgumentList.Add(exePath);
+    start.ArgumentList.Add("-TaskName");
+    start.ArgumentList.Add("Telegram PC Agent");
+    System.Diagnostics.Process.Start(start)
+        ?? throw new InvalidOperationException("Не удалось запустить помощник обновления.");
 }
 
 static async Task<SystemMetrics> CollectMetricsAsync()
@@ -262,6 +345,15 @@ static class NativeMethods
     internal static extern bool LockWorkStation();
 }
 
+sealed class GitHubRelease
+{
+    public GitHubReleaseAsset[]? assets { get; set; }
+}
+sealed class GitHubReleaseAsset
+{
+    public string name { get; set; } = "";
+    public string browser_download_url { get; set; } = "";
+}
 sealed class PairResponse
 {
     public bool ok { get; set; }
