@@ -1,5 +1,5 @@
 import http from "node:http";
-import { timingSafeEqual, createHash, randomBytes, randomInt } from "node:crypto";
+import { timingSafeEqual, createHash, randomBytes, randomInt, createHmac } from "node:crypto";
 
 const PORT = Number(process.env.PORT || 10000);
 const TELEGRAM_API = "https://api.telegram.org";
@@ -8,7 +8,7 @@ const models = new Map();
 let pcLastSeen = 0;
 let pcInfo = null;
 const pcPairCodes = new Map();
-const pcDevices = new Map();
+
 
 function secretMatches(received, expected) {
   if (typeof received !== "string" || typeof expected !== "string") return false;
@@ -33,11 +33,16 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 401, { ok: false, error: "Invalid or expired pairing code" });
       }
       pcPairCodes.delete(codeHash);
-      const token = randomBytes(32).toString("hex");
-      pcDevices.set(createHash("sha256").update(token).digest("hex"), {
-        userId: pending.userId, hostname: String(data.hostname || "Windows PC").slice(0, 100)
-      });
-      return sendJson(res, 200, { ok: true, token });
+      if (!process.env.TELEGRAM_BOT_TOKEN)
+        return sendJson(res, 503, { ok: false, error: "Pairing is temporarily unavailable" });
+      const payload = Buffer.from(JSON.stringify({
+        userId: pending.userId,
+        hostname: String(data.hostname || "Windows PC").slice(0, 100),
+        nonce: randomBytes(16).toString("hex")
+      })).toString("base64url");
+      const signature = createHmac("sha256", process.env.TELEGRAM_BOT_TOKEN)
+        .update(payload).digest("base64url");
+      return sendJson(res, 200, { ok: true, token: `${payload}.${signature}` });
     } catch {
       return sendJson(res, 400, { ok: false, error: "Invalid pairing request" });
     }
@@ -45,9 +50,21 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "POST" && url.pathname === "/pc/heartbeat") {
     const received = req.headers.authorization?.startsWith("Bearer ")
       ? req.headers.authorization.slice(7) : "";
-    const tokenHash = createHash("sha256").update(received).digest("hex");
-    const device = pcDevices.get(tokenHash);
-    if (!device) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+    const tokenParts = received.split(".");
+    if (tokenParts.length !== 2 || !process.env.TELEGRAM_BOT_TOKEN)
+      return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+    const expectedSignature = createHmac("sha256", process.env.TELEGRAM_BOT_TOKEN)
+      .update(tokenParts[0]).digest();
+    let suppliedSignature;
+    try { suppliedSignature = Buffer.from(tokenParts[1], "base64url"); } catch { suppliedSignature = Buffer.alloc(0); }
+    if (suppliedSignature.length !== expectedSignature.length ||
+        !timingSafeEqual(suppliedSignature, expectedSignature))
+      return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+    let device;
+    try { device = JSON.parse(Buffer.from(tokenParts[0], "base64url").toString("utf8")); }
+    catch { return sendJson(res, 401, { ok: false, error: "Unauthorized" }); }
+    if (!device?.userId || !device?.nonce)
+      return sendJson(res, 401, { ok: false, error: "Unauthorized" });
     try {
       const data = await readJson(req);
       pcInfo = {
