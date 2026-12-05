@@ -17,9 +17,11 @@ After installation, PowerShell can be closed. The agent starts automatically at 
 
 ## Telegram commands
 
-- `/pc` — connection status
-- `/pc_screen` — send a screenshot of the current desktop to the paired Telegram account
-- `/pc_lock` — lock the Windows session
+- `/pc` — opens the PC control keyboard and shows connection status
+- `📊 Характеристики` or `/pc_info` — CPU load, RAM usage, and free/total space on drive C:
+- `📸 Скриншот` or `/pc_screen` — send a screenshot of the current desktop to the paired Telegram account
+- `🔒 Заблокировать` or `/pc_lock` — lock the Windows session
+- `🔄 Обновить` — refresh PC connection status
 
 Commands are restricted to `PC_AGENT_ALLOWED_USER_ID` and authenticated using the paired device token. No arbitrary shell commands are exposed.
 
