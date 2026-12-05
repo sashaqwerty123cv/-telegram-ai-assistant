@@ -1,5 +1,5 @@
 import http from "node:http";
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, createHash, randomBytes, randomInt } from "node:crypto";
 
 const PORT = Number(process.env.PORT || 10000);
 const TELEGRAM_API = "https://api.telegram.org";
@@ -7,6 +7,8 @@ const histories = new Map();
 const models = new Map();
 let pcLastSeen = 0;
 let pcInfo = null;
+const pcPairCodes = new Map();
+const pcDevices = new Map();
 
 function secretMatches(received, expected) {
   if (typeof received !== "string" || typeof expected !== "string") return false;
@@ -20,16 +22,36 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/healthz")) {
     return sendJson(res, 200, { ok: true, service: "telegram-ai-assistant" });
   }
+  if (req.method === "POST" && url.pathname === "/pc/pair") {
+    try {
+      const data = await readJson(req);
+      const code = String(data.code || "").trim();
+      const codeHash = createHash("sha256").update(code).digest("hex");
+      const pending = pcPairCodes.get(codeHash);
+      if (!pending || pending.expiresAt < Date.now()) {
+        pcPairCodes.delete(codeHash);
+        return sendJson(res, 401, { ok: false, error: "Invalid or expired pairing code" });
+      }
+      pcPairCodes.delete(codeHash);
+      const token = randomBytes(32).toString("hex");
+      pcDevices.set(createHash("sha256").update(token).digest("hex"), {
+        userId: pending.userId, hostname: String(data.hostname || "Windows PC").slice(0, 100)
+      });
+      return sendJson(res, 200, { ok: true, token });
+    } catch {
+      return sendJson(res, 400, { ok: false, error: "Invalid pairing request" });
+    }
+  }
   if (req.method === "POST" && url.pathname === "/pc/heartbeat") {
-    const expected = process.env.PC_AGENT_SECRET;
     const received = req.headers.authorization?.startsWith("Bearer ")
       ? req.headers.authorization.slice(7) : "";
-    if (!expected || !secretMatches(received, expected))
-      return sendJson(res, 401, { ok: false, error: "Unauthorized" });
+    const tokenHash = createHash("sha256").update(received).digest("hex");
+    const device = pcDevices.get(tokenHash);
+    if (!device) return sendJson(res, 401, { ok: false, error: "Unauthorized" });
     try {
       const data = await readJson(req);
       pcInfo = {
-        hostname: String(data.hostname || "Windows PC").slice(0, 100),
+        hostname: String(data.hostname || device.hostname || "Windows PC").slice(0, 100),
         os: String(data.os || "Windows").slice(0, 100),
         uptimeSeconds: Number.isFinite(data.uptimeSeconds) ? Math.max(0, data.uptimeSeconds) : null
       };
@@ -120,6 +142,15 @@ async function handleUpdate(update) {
 
   if (text.startsWith("/id")) {
     return sendMessage(chatId, `Твой Telegram ID: ${userId}`);
+  }
+  if (text.startsWith("/pair")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Привязка ПК для этого аккаунта не разрешена.");
+    const code = String(randomInt(100000, 1000000));
+    pcPairCodes.set(createHash("sha256").update(code).digest("hex"), {
+      userId, expiresAt: Date.now() + 5 * 60 * 1000
+    });
+    return sendMessage(chatId, `Код привязки: ${code}\nВведи его в окне PC Agent на компьютере. Код действует 5 минут.`);
   }
   if (text.startsWith("/pc")) {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
