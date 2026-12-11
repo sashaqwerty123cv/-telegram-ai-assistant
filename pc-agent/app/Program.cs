@@ -217,9 +217,7 @@ static void LaunchAllowedApp(string app)
         UseShellExecute = true
     };
     if (app == "discord" && executable.EndsWith("Update.exe", StringComparison.OrdinalIgnoreCase))
-        start.ArgumentList.Add("--processStart");
-    if (app == "discord" && executable.EndsWith("Update.exe", StringComparison.OrdinalIgnoreCase))
-        start.ArgumentList.Add("Discord.exe");
+        start.Arguments = "--processStart Discord.exe";
     System.Diagnostics.Process.Start(start);
 }
 
