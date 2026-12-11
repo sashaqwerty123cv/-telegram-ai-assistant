@@ -141,8 +141,11 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
                 if (!NativeMethods.LockWorkStation())
                     throw new InvalidOperationException("Windows не смогла заблокировать рабочую станцию.");
                 break;
-            case "launch_chrome":
-                LaunchAllowedApp("chrome");
+            case "launch_edge":
+                LaunchEdge();
+                break;
+            case "search_web":
+                SearchWithEdge(command.query);
                 break;
             case "launch_discord":
                 LaunchAllowedApp("discord");
@@ -192,14 +195,36 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
     }
 }
 
+static void LaunchEdge(string? url = null)
+{
+    string? executable = FindExecutable(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Edge", "Application", "msedge.exe"));
+    if (executable is null)
+        throw new InvalidOperationException("Microsoft Edge не найден на этом компьютере.");
+    var start = new System.Diagnostics.ProcessStartInfo
+    {
+        FileName = executable,
+        UseShellExecute = true
+    };
+    if (!string.IsNullOrWhiteSpace(url))
+        start.ArgumentList.Add(url);
+    System.Diagnostics.Process.Start(start);
+}
+
+static void SearchWithEdge(string? query)
+{
+    if (string.IsNullOrWhiteSpace(query))
+        throw new InvalidOperationException("Напиши запрос после команды /search.");
+    var url = "https://www.bing.com/search?q=" + Uri.EscapeDataString(query.Trim());
+    LaunchEdge(url);
+}
+
 static void LaunchAllowedApp(string app)
 {
     string? executable = app switch
     {
-        "chrome" => FindExecutable(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe")),
         "discord" => FindExecutable(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Discord", "Update.exe")),
         "steam" => FindExecutable(
@@ -487,6 +512,7 @@ sealed class PcCommand
 {
     public string id { get; set; } = "";
     public string type { get; set; } = "";
+    public string? query { get; set; }
 }
 
 sealed record SystemMetrics(double? CpuPercent, double? MemoryUsedGb, double? MemoryTotalGb,
