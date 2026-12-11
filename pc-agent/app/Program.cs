@@ -141,6 +141,39 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
                 if (!NativeMethods.LockWorkStation())
                     throw new InvalidOperationException("Windows не смогла заблокировать рабочую станцию.");
                 break;
+            case "launch_chrome":
+                LaunchAllowedApp("chrome");
+                break;
+            case "launch_discord":
+                LaunchAllowedApp("discord");
+                break;
+            case "launch_steam":
+                LaunchAllowedApp("steam");
+                break;
+            case "launch_notepad":
+                LaunchAllowedApp("notepad");
+                break;
+            case "launch_calculator":
+                LaunchAllowedApp("calculator");
+                break;
+            case "volume_up":
+                NativeMethods.keybd_event(0xAF, 0, 0, UIntPtr.Zero);
+                break;
+            case "volume_down":
+                NativeMethods.keybd_event(0xAE, 0, 0, UIntPtr.Zero);
+                break;
+            case "volume_mute":
+                NativeMethods.keybd_event(0xAD, 0, 0, UIntPtr.Zero);
+                break;
+            case "shutdown":
+                RunShutdown("/s");
+                break;
+            case "restart":
+                RunShutdown("/r");
+                break;
+            case "cancel_power":
+                RunShutdown("/a");
+                break;
             case "update":
                 await PrepareAndLaunchUpdateAsync(ct);
                 await SendResultAsync(http, baseUrl, command, true, "Обновление запущено", ct);
@@ -157,6 +190,57 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
     {
         await SendResultAsync(http, baseUrl, command, false, ex.Message, ct);
     }
+}
+
+static void LaunchAllowedApp(string app)
+{
+    string? executable = app switch
+    {
+        "chrome" => FindExecutable(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe")),
+        "discord" => FindExecutable(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Discord", "Update.exe")),
+        "steam" => FindExecutable(
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Steam", "steam.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Steam", "steam.exe")),
+        "notepad" => "notepad.exe",
+        "calculator" => "calc.exe",
+        _ => null
+    };
+    if (executable is null)
+        throw new InvalidOperationException("Программа не найдена или не входит в список разрешённых.");
+    var start = new System.Diagnostics.ProcessStartInfo
+    {
+        FileName = executable,
+        UseShellExecute = true
+    };
+    if (app == "discord" && executable.EndsWith("Update.exe", StringComparison.OrdinalIgnoreCase))
+        start.Arguments = "--processStart Discord.exe";
+    System.Diagnostics.Process.Start(start);
+}
+
+static string? FindExecutable(params string[] paths) =>
+    paths.FirstOrDefault(path => !string.IsNullOrWhiteSpace(path) && File.Exists(path));
+
+static void RunShutdown(string mode)
+{
+    var start = new System.Diagnostics.ProcessStartInfo
+    {
+        FileName = "shutdown.exe",
+        UseShellExecute = false,
+        CreateNoWindow = true
+    };
+    start.ArgumentList.Add(mode);
+    if (mode is "/s" or "/r")
+    {
+        start.ArgumentList.Add("/t");
+        start.ArgumentList.Add("30");
+        start.ArgumentList.Add("/c");
+        start.ArgumentList.Add("Запрос из Telegram PC Agent");
+    }
+    System.Diagnostics.Process.Start(start);
 }
 
 static async Task PrepareAndLaunchUpdateAsync(CancellationToken ct)
@@ -345,6 +429,9 @@ static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool LockWorkStation();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
 }
 
 sealed class GitHubRelease
