@@ -80,6 +80,7 @@ const server = http.createServer(async (req, res) => {
       pcInfo = {
         hostname: String(data.hostname || device.hostname || "Windows PC").slice(0, 100),
         os: String(data.os || "Windows").slice(0, 100),
+        agentVersion: String(data.agentVersion || "неизвестно").slice(0, 40),
         uptimeSeconds: Number.isFinite(data.uptimeSeconds) ? Math.max(0, data.uptimeSeconds) : null,
         cpuPercent: finiteMetric(data.cpuPercent, 0, 100),
         memoryUsedGb: finiteMetric(data.memoryUsedGb, 0, 4096),
@@ -108,8 +109,8 @@ const server = http.createServer(async (req, res) => {
           return sendJson(res, 400, { ok: false, error: "Invalid command result" });
         await sendMessage(device.userId, data.ok
           ? (data.type === "lock" ? "🔒 Компьютер заблокирован." :
-            data.type === "update" ? "⬆️ Обновление агента запущено. Он скоро снова появится в сети." : "Команда выполнена.")
-          : `Не удалось выполнить команду: ${String(data.message || "ошибка").slice(0, 300)}`);
+            data.type === "update" ? "⬆️ Архив обновления загружен, установка запущена. Проверь версию агента командой /pc." : "Команда выполнена.")
+          : `Не удалось выполнить команду (${String(data.type || "тип неизвестен")}): ${String(data.message || "ошибка").slice(0, 300)}`);
         return sendJson(res, 200, { ok: true });
       } catch {
         return sendJson(res, 400, { ok: false, error: "Invalid command result" });
@@ -237,7 +238,7 @@ async function handleUpdate(update) {
     const age = pcLastSeen ? Math.floor((Date.now() - pcLastSeen) / 1000) : Infinity;
     if (age > 45) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и запущен ли агент.");
     const uptime = pcInfo?.uptimeSeconds == null ? "" : `\\nВремя работы: ${Math.floor(pcInfo.uptimeSeconds / 3600)} ч.`;
-    return sendMessage(chatId, `ПК в сети 🟢\\nИмя: ${pcInfo?.hostname || "Windows PC"}\\nСистема: ${pcInfo?.os || "Windows"}${uptime}\\nСвязь: ${age} сек. назад`, pcKeyboard());
+    return sendMessage(chatId, `ПК в сети 🟢\\nИмя: ${pcInfo?.hostname || "Windows PC"}\\nСистема: ${pcInfo?.os || "Windows"}\\nАгент: ${pcInfo?.agentVersion || "старая версия / неизвестно"}${uptime}\\nСвязь: ${age} сек. назад`, pcKeyboard());
   }
   if (text.startsWith("/pc_screen") || text === "📸 Скриншот") {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
