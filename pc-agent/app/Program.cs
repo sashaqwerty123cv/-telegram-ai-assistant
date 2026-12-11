@@ -141,8 +141,11 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
                 if (!NativeMethods.LockWorkStation())
                     throw new InvalidOperationException("Windows не смогла заблокировать рабочую станцию.");
                 break;
-            case "launch_chrome":
-                LaunchAllowedApp("chrome");
+            case "launch_edge":
+                LaunchEdge();
+                break;
+            case "search_web":
+                SearchWithEdge(command.query);
                 break;
             case "launch_discord":
                 LaunchAllowedApp("discord");
@@ -192,14 +195,36 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
     }
 }
 
+static void LaunchEdge(string? url = null)
+{
+    string? executable = FindExecutable(
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Microsoft", "Edge", "Application", "msedge.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Microsoft", "Edge", "Application", "msedge.exe"),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Microsoft", "Edge", "Application", "msedge.exe"));
+    if (executable is null)
+        throw new InvalidOperationException("Microsoft Edge не найден на этом компьютере.");
+    var start = new System.Diagnostics.ProcessStartInfo
+    {
+        FileName = executable,
+        UseShellExecute = true
+    };
+    if (!string.IsNullOrWhiteSpace(url))
+        start.ArgumentList.Add(url);
+    System.Diagnostics.Process.Start(start);
+}
+
+static void SearchWithEdge(string? query)
+{
+    if (string.IsNullOrWhiteSpace(query))
+        throw new InvalidOperationException("Напиши запрос после команды /search.");
+    var url = "https://www.bing.com/search?q=" + Uri.EscapeDataString(query.Trim());
+    LaunchEdge(url);
+}
+
 static void LaunchAllowedApp(string app)
 {
     string? executable = app switch
     {
-        "chrome" => FindExecutable(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Google", "Chrome", "Application", "chrome.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), "Google", "Chrome", "Application", "chrome.exe"),
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Google", "Chrome", "Application", "chrome.exe")),
         "discord" => FindExecutable(
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Discord", "Update.exe")),
         "steam" => FindExecutable(
@@ -248,8 +273,14 @@ static async Task PrepareAndLaunchUpdateAsync(CancellationToken ct)
     const string releaseApi = "https://api.github.com/repos/sashaqwerty123cv/-telegram-ai-assistant/releases/latest";
     using var request = new HttpRequestMessage(HttpMethod.Get, releaseApi);
     request.Headers.UserAgent.ParseAdd("TelegramPcAgent");
-    using var response = await new HttpClient().SendAsync(request, ct);
-    response.EnsureSuccessStatusCode();
+    using var githubClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+    using var response = await githubClient.SendAsync(request, ct);
+    if (!response.IsSuccessStatusCode)
+    {
+        var details = (await response.Content.ReadAsStringAsync(ct)).Trim();
+        if (details.Length > 240) details = details[..240];
+        throw new InvalidOperationException($"GitHub API вернул HTTP {(int)response.StatusCode}: {details}");
+    }
     var release = await response.Content.ReadFromJsonAsync<GitHubRelease>(cancellationToken: ct)
         ?? throw new InvalidOperationException("GitHub не вернул данные релиза.");
 
@@ -258,14 +289,18 @@ static async Task PrepareAndLaunchUpdateAsync(CancellationToken ct)
     var hashAsset = release.assets?.FirstOrDefault(a => a.name == "PcAgent-win-x64.zip.sha256")
         ?? throw new InvalidOperationException("В релизе нет файла контрольной суммы.");
 
-    using var downloadClient = new HttpClient();
+    using var downloadClient = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
     downloadClient.DefaultRequestHeaders.UserAgent.ParseAdd("TelegramPcAgent");
-    var zipBytes = await downloadClient.GetByteArrayAsync(zipAsset.browser_download_url, ct);
-    var hashText = await downloadClient.GetStringAsync(hashAsset.browser_download_url, ct);
+    var zipBytes = await DownloadGitHubAssetAsync(downloadClient, zipAsset, ct);
+    var hashBytes = await DownloadGitHubAssetAsync(downloadClient, hashAsset, ct);
+    var hashText = System.Text.Encoding.UTF8.GetString(hashBytes);
     var expectedHash = hashText.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)[0];
     var actualHash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(zipBytes));
     if (!string.Equals(expectedHash, actualHash, StringComparison.OrdinalIgnoreCase))
         throw new InvalidOperationException("Проверка SHA-256 не прошла. Обновление отменено.");
+
+    if (zipBytes.Length < 1024 * 1024)
+        throw new InvalidOperationException("GitHub вернул слишком маленький архив обновления.");
 
     var appDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
     var archivePath = Path.Combine(appDir, "PcAgent-update.zip");
@@ -321,6 +356,24 @@ try {
     var updaterProcess = System.Diagnostics.Process.Start(start);
     if (updaterProcess is null)
         throw new InvalidOperationException("Не удалось запустить помощник обновления.");
+}
+
+static async Task<byte[]> DownloadGitHubAssetAsync(HttpClient client, GitHubReleaseAsset asset, CancellationToken ct)
+{
+    if (string.IsNullOrWhiteSpace(asset.url))
+        throw new InvalidOperationException($"GitHub не указал API-ссылку для файла {asset.name}.");
+
+    using var request = new HttpRequestMessage(HttpMethod.Get, asset.url);
+    request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/octet-stream"));
+    using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+    if (!response.IsSuccessStatusCode)
+    {
+        var details = (await response.Content.ReadAsStringAsync(ct)).Trim();
+        if (details.Length > 240) details = details[..240];
+        throw new InvalidOperationException($"Не удалось скачать {asset.name}: HTTP {(int)response.StatusCode}. {details}");
+    }
+
+    return await response.Content.ReadAsByteArrayAsync(ct);
 }
 
 static async Task<SystemMetrics> CollectMetricsAsync()
@@ -440,7 +493,9 @@ sealed class GitHubRelease
 }
 sealed class GitHubReleaseAsset
 {
+    public long id { get; set; }
     public string name { get; set; } = "";
+    public string url { get; set; } = "";
     public string browser_download_url { get; set; } = "";
 }
 sealed class PairResponse
@@ -457,6 +512,7 @@ sealed class PcCommand
 {
     public string id { get; set; } = "";
     public string type { get; set; } = "";
+    public string? query { get; set; }
 }
 
 sealed record SystemMetrics(double? CpuPercent, double? MemoryUsedGb, double? MemoryTotalGb,

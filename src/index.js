@@ -260,8 +260,24 @@ async function handleUpdate(update) {
     enqueuePcCommand(userId, "lock");
     return sendMessage(chatId, "🔒 Отправил команду блокировки компьютера.");
   }
+  if (text === "🌐 Microsoft Edge" || text === "/edge" || text === "/pc_edge") {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+    enqueuePcCommand(userId, "launch_edge");
+    return sendMessage(chatId, "🌐 Отправил команду открыть Microsoft Edge.");
+  }
+  if (text.startsWith("/search ") || text.startsWith("/edge ")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+    const query = text.replace(/^\/(?:search|edge)\s+/i, "").trim();
+    if (!query) return sendMessage(chatId, "Напиши запрос после команды, например: /search погода в Амстердаме");
+    enqueuePcCommand(userId, "search_web", { query: query.slice(0, 500) });
+    return sendMessage(chatId, `🔎 Отправил запрос в Edge: ${query.slice(0, 300)}`);
+  }
   const appCommands = new Map([
-    ["🚀 Chrome", "launch_chrome"], ["/pc_chrome", "launch_chrome"],
+    ["🌐 Microsoft Edge", "launch_edge"], ["/pc_edge", "launch_edge"],
     ["💬 Discord", "launch_discord"], ["/pc_discord", "launch_discord"],
     ["🎮 Steam", "launch_steam"], ["/pc_steam", "launch_steam"],
     ["📝 Блокнот", "launch_notepad"], ["/pc_notepad", "launch_notepad"],
@@ -395,7 +411,7 @@ function pcKeyboard() {
     keyboard: [
       [{ text: "📊 Характеристики" }, { text: "📸 Скриншот" }],
       [{ text: "🔒 Заблокировать" }, { text: "🔄 Обновить" }],
-      [{ text: "🚀 Chrome" }, { text: "💬 Discord" }, { text: "🎮 Steam" }],
+      [{ text: "🌐 Microsoft Edge" }, { text: "💬 Discord" }, { text: "🎮 Steam" }],
       [{ text: "📝 Блокнот" }, { text: "🧮 Калькулятор" }],
       [{ text: "🔊 Громче" }, { text: "🔉 Тише" }, { text: "🔇 Выкл/вкл звук" }],
       [{ text: "⏻ Выключить ПК" }, { text: "🔄 Перезагрузить ПК" }],
@@ -458,10 +474,10 @@ async function answerCallbackQuery(callbackQueryId, text) {
     body: JSON.stringify({ callback_query_id: callbackQueryId, text })
   });
 }
-function enqueuePcCommand(userId, type) {
+function enqueuePcCommand(userId, type, extra = {}) {
   const queue = pcCommands.get(userId) || [];
   if (queue.length >= 5) queue.shift();
-  queue.push({ id: randomBytes(8).toString("hex"), type });
+  queue.push({ id: randomBytes(8).toString("hex"), type, ...extra });
   pcCommands.set(userId, queue);
 }
 function readBuffer(req, maxBytes) {
