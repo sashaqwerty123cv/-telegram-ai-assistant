@@ -10,6 +10,7 @@ let pcInfo = null;
 const pcPairCodes = new Map();
 const pairRequestLimits = new Map();
 const pcCommands = new Map();
+const pcPowerConfirmations = new Map();
 
 
 function secretMatches(received, expected) {
@@ -142,7 +143,8 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const update = await readJson(req);
-      await handleUpdate(update);
+      if (update.callback_query) await handlePcCallback(update.callback_query);
+      else await handleUpdate(update);
       return sendJson(res, 200, { ok: true });
     } catch (error) {
       console.error("Webhook error:", error?.stack || error);
@@ -165,7 +167,7 @@ async function setupWebhook(url, res) {
       body: JSON.stringify({
         url: `${process.env.RENDER_EXTERNAL_URL}/webhook`,
         secret_token: process.env.TELEGRAM_WEBHOOK_SECRET,
-        allowed_updates: ["message"],
+        allowed_updates: ["message", "callback_query"],
         drop_pending_updates: false
       })
     });
@@ -257,6 +259,35 @@ async function handleUpdate(update) {
     if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети. Проверь, включён ли компьютер и выполнен ли вход в Windows.");
     enqueuePcCommand(userId, "lock");
     return sendMessage(chatId, "🔒 Отправил команду блокировки компьютера.");
+  }
+  const appCommands = new Map([
+    ["🚀 Chrome", "launch_chrome"], ["/pc_chrome", "launch_chrome"],
+    ["💬 Discord", "launch_discord"], ["/pc_discord", "launch_discord"],
+    ["🎮 Steam", "launch_steam"], ["/pc_steam", "launch_steam"],
+    ["📝 Блокнот", "launch_notepad"], ["/pc_notepad", "launch_notepad"],
+    ["🧮 Калькулятор", "launch_calculator"], ["/pc_calculator", "launch_calculator"],
+    ["🔊 Громче", "volume_up"], ["/pc_volume_up", "volume_up"],
+    ["🔉 Тише", "volume_down"], ["/pc_volume_down", "volume_down"],
+    ["🔇 Выкл/вкл звук", "volume_mute"], ["/pc_mute", "volume_mute"]
+  ]);
+  if (appCommands.has(text)) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+    const type = appCommands.get(text);
+    enqueuePcCommand(userId, type);
+    return sendMessage(chatId, "Отправил команду на ПК.");
+  }
+  if (text === "⏻ Выключить ПК" || text.startsWith("/pc_shutdown"))
+    return requestPcPowerConfirmation(chatId, userId, "shutdown");
+  if (text === "🔄 Перезагрузить ПК" || text.startsWith("/pc_restart"))
+    return requestPcPowerConfirmation(chatId, userId, "restart");
+  if (text === "❌ Отменить выключение" || text.startsWith("/pc_cancel_power")) {
+    if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+      return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+    if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+    enqueuePcCommand(userId, "cancel_power");
+    return sendMessage(chatId, "Отправил отмену запланированного выключения.");
   }
   if (text === "📊 Характеристики" || text.startsWith("/pc_info")) {
     if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
@@ -364,6 +395,10 @@ function pcKeyboard() {
     keyboard: [
       [{ text: "📊 Характеристики" }, { text: "📸 Скриншот" }],
       [{ text: "🔒 Заблокировать" }, { text: "🔄 Обновить" }],
+      [{ text: "🚀 Chrome" }, { text: "💬 Discord" }, { text: "🎮 Steam" }],
+      [{ text: "📝 Блокнот" }, { text: "🧮 Калькулятор" }],
+      [{ text: "🔊 Громче" }, { text: "🔉 Тише" }, { text: "🔇 Выкл/вкл звук" }],
+      [{ text: "⏻ Выключить ПК" }, { text: "🔄 Перезагрузить ПК" }],
       [{ text: "⬆️ Обновить агента" }]
     ],
     resize_keyboard: true,
@@ -372,6 +407,56 @@ function pcKeyboard() {
 }
 function isPcOnline() {
   return pcLastSeen > 0 && Date.now() - pcLastSeen <= 45_000;
+}
+
+async function requestPcPowerConfirmation(chatId, userId, action) {
+  if (!process.env.PC_AGENT_ALLOWED_USER_ID || userId !== process.env.PC_AGENT_ALLOWED_USER_ID)
+    return sendMessage(chatId, "Команда управления ПК для этого аккаунта не разрешена.");
+  if (!isPcOnline()) return sendMessage(chatId, "ПК не в сети.");
+  const id = randomBytes(8).toString("hex");
+  pcPowerConfirmations.set(id, { userId, chatId, action, expiresAt: Date.now() + 60_000 });
+  const label = action === "shutdown" ? "выключить" : "перезагрузить";
+  return sendMessage(chatId, `⚠️ Подтверди: действительно ${label} компьютер? Действие начнётся через 30 секунд после подтверждения.`, {
+    inline_keyboard: [[
+      { text: "✅ Да, подтверждаю", callback_data: `pcpower:${id}` },
+      { text: "❌ Отмена", callback_data: `pccancel:${id}` }
+    ]]
+  });
+}
+
+async function handlePcCallback(query) {
+  const userId = String(query.from?.id || "");
+  const chatId = query.message?.chat?.id;
+  const data = String(query.data || "");
+  const match = data.match(/^pc(power|cancel):([a-f0-9]{16})$/);
+  if (!match || !chatId) return answerCallbackQuery(query.id, "Кнопка устарела.");
+  const pending = pcPowerConfirmations.get(match[2]);
+  if (!pending || pending.expiresAt < Date.now() || pending.userId !== userId ||
+      userId !== process.env.PC_AGENT_ALLOWED_USER_ID) {
+    pcPowerConfirmations.delete(match[2]);
+    return answerCallbackQuery(query.id, "Подтверждение истекло или недействительно.");
+  }
+  pcPowerConfirmations.delete(match[2]);
+  if (match[1] === "cancel") {
+    await answerCallbackQuery(query.id, "Отменено.");
+    return sendMessage(chatId, "Действие отменено. ПК продолжает работать.");
+  }
+  if (!isPcOnline()) {
+    await answerCallbackQuery(query.id, "ПК сейчас не в сети.");
+    return sendMessage(chatId, "ПК не в сети. Команда не отправлена.");
+  }
+  enqueuePcCommand(userId, pending.action);
+  await answerCallbackQuery(query.id, "Подтверждено.");
+  return sendMessage(chatId, pending.action === "shutdown"
+    ? "⏻ Выключение подтверждено. ПК выключится через 30 секунд."
+    : "🔄 Перезагрузка подтверждена. ПК перезагрузится через 30 секунд.");
+}
+
+async function answerCallbackQuery(callbackQueryId, text) {
+  await fetch(`${TELEGRAM_API}/bot${process.env.TELEGRAM_BOT_TOKEN}/answerCallbackQuery`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ callback_query_id: callbackQueryId, text })
+  });
 }
 function enqueuePcCommand(userId, type) {
   const queue = pcCommands.get(userId) || [];
