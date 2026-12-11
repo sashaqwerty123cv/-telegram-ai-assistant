@@ -7,6 +7,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 
 Console.Title = "Telegram PC Agent";
+const string agentVersion = "5.1.0";
 
 const string defaultBaseUrl = "https://telegram-ai-assistant-8ucg.onrender.com";
 var baseUrl = (Environment.GetEnvironmentVariable("PC_AGENT_URL") ?? defaultBaseUrl).TrimEnd('/');
@@ -80,6 +81,7 @@ while (!stop.IsCancellationRequested)
             {
                 hostname = Environment.MachineName,
                 os = $"Windows {Environment.OSVersion.Version}",
+                agentVersion,
                 uptimeSeconds = Environment.TickCount64 / 1000,
                 cpuPercent = metrics.CpuPercent,
                 memoryUsedGb = metrics.MemoryUsedGb,
@@ -183,7 +185,7 @@ static async Task ExecuteCommandAsync(PcCommand command, HttpClient http, string
                 Environment.Exit(0);
                 break;
             default:
-                throw new InvalidOperationException("Неизвестная команда.");
+                throw new InvalidOperationException($"Неизвестная команда агента: '{command.type}'. Версия агента: {agentVersion}.");
         }
 
         if (command.type != "screenshot")
