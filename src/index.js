@@ -11,6 +11,25 @@ const pcPairCodes = new Map();
 const pairRequestLimits = new Map();
 const pcCommands = new Map();
 const pcPowerConfirmations = new Map();
+const processedUpdateIds = new Map();
+const stickerFailureUntil = new Map();
+const stickerErrorSentAt = new Map();
+
+function shouldProcessUpdate(updateId) {
+  if (!Number.isSafeInteger(updateId)) return true;
+  const now = Date.now();
+  for (const [id, expiresAt] of processedUpdateIds) if (expiresAt <= now) processedUpdateIds.delete(id);
+  if (processedUpdateIds.has(updateId)) return false;
+  processedUpdateIds.set(updateId, now + 10 * 60_000);
+  if (processedUpdateIds.size > 5000) processedUpdateIds.delete(processedUpdateIds.keys().next().value);
+  return true;
+}
+async function sendStickerErrorOnce(chatId, userId, message) {
+  const now = Date.now();
+  if (now - (stickerErrorSentAt.get(userId) || 0) < 10 * 60_000) return;
+  stickerErrorSentAt.set(userId, now);
+  await sendMessage(chatId, message);
+}
 
 
 function secretMatches(received, expected) {
@@ -144,6 +163,7 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const update = await readJson(req);
+      if (!shouldProcessUpdate(update.update_id)) return sendJson(res, 200, { ok: true, duplicate: true });
       if (update.callback_query) await handlePcCallback(update.callback_query);
       else await handleUpdate(update);
       return sendJson(res, 200, { ok: true });
@@ -340,6 +360,7 @@ async function handleUpdate(update) {
 
   const history = histories.get(userId);
   if (sticker) {
+    if ((stickerFailureUntil.get(userId) || 0) > Date.now()) return;
     await sendChatAction(chatId, "typing");
     try {
       // Static stickers are WebP images. Animated/video stickers are analyzed
@@ -348,7 +369,8 @@ async function handleUpdate(update) {
         ? sticker.file_id
         : sticker.thumbnail?.file_id;
       if (!fileId) {
-        return sendMessage(chatId, "Пока не могу разобрать этот анимированный стикер. Отправь, пожалуйста, обычный статичный стикер.");
+        stickerFailureUntil.set(userId, Date.now() + 2 * 60_000);
+        return sendStickerErrorOnce(chatId, userId, "Пока не могу разобрать этот анимированный стикер. Отправь, пожалуйста, обычный статичный стикер.");
       }
       const imageUrl = await getTelegramImage(fileId);
       const stickerLabel = sticker.is_animated ? "анимированный стикер (по превью)" :
@@ -369,7 +391,8 @@ async function handleUpdate(update) {
       await sendLongMessage(chatId, answer);
     } catch (error) {
       console.error("Sticker analysis error:", error?.stack || error);
-      await sendMessage(chatId, "Не получилось распознать стикер. Попробуй отправить его ещё раз.");
+      stickerFailureUntil.set(userId, Date.now() + 2 * 60_000);
+      await sendStickerErrorOnce(chatId, userId, "Не получилось распознать стикер. Попробуй отправить его ещё раз.");
     }
     return;
   }
