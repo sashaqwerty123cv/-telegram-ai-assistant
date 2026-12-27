@@ -208,23 +208,31 @@ async function configureWebhook() {
     console.error("Webhook setup skipped: TELEGRAM_BOT_TOKEN is missing");
     return;
   }
-  try {
-    const response = await fetch(`${TELEGRAM_API}/bot${botToken}/setWebhook`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        url: `${baseUrl}/webhook`,
-        ...(webhookSecret ? { secret_token: webhookSecret } : {}),
-        allowed_updates: ["message"],
-        drop_pending_updates: false
-      })
-    });
-    const data = await response.json();
-    if (!response.ok || !data.ok) console.error("Webhook setup failed:", data);
-    else console.log("Telegram webhook configured successfully");
-  } catch (error) {
-    console.error("Webhook setup failed:", error?.message || error);
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    try {
+      const response = await fetch(`${TELEGRAM_API}/bot${botToken}/setWebhook`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: AbortSignal.timeout(15000),
+        body: JSON.stringify({
+          url: `${baseUrl}/webhook`,
+          ...(webhookSecret ? { secret_token: webhookSecret } : {}),
+          allowed_updates: ["message", "callback_query"],
+          drop_pending_updates: false
+        })
+      });
+      const data = await response.json();
+      if (response.ok && data.ok) {
+        console.log("Telegram webhook configured successfully");
+        return;
+      }
+      console.error(`Webhook setup attempt ${attempt} failed:`, data);
+    } catch (error) {
+      console.error(`Webhook setup attempt ${attempt} failed:`, error?.message || error);
+    }
+    if (attempt < 6) await new Promise(resolve => setTimeout(resolve, Math.min(2000 * attempt, 10000)));
   }
+  console.error("Webhook setup failed after all retries; service remains online and will need another restart to retry");
 }
 
 async function handleUpdate(update) {
