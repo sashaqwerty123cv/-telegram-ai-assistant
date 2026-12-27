@@ -15,6 +15,8 @@ const processedUpdateIds = new Map();
 const stickerFailureUntil = new Map();
 const stickerErrorSentAt = new Map();
 const stickerProcessing = new Set();
+const aiFailureUntil = new Map();
+const aiErrorSentAt = new Map();
 
 function shouldProcessUpdate(updateId) {
   if (!Number.isSafeInteger(updateId)) return true;
@@ -30,6 +32,21 @@ async function sendStickerErrorOnce(chatId, userId, message) {
   if (now - (stickerErrorSentAt.get(userId) || 0) < 10 * 60_000) return;
   stickerErrorSentAt.set(userId, now);
   await sendMessage(chatId, message);
+}
+
+async function sendAiErrorOnce(chatId, userId, message) {
+  const now = Date.now();
+  if (now - (aiErrorSentAt.get(userId) || 0) < 10 * 60_000) return;
+  aiErrorSentAt.set(userId, now);
+  await sendMessage(chatId, message);
+}
+
+function aiCooldownMs(error, fallbackMs = 2 * 60_000) {
+  const message = String(error?.message || error || "");
+  if (/tokens per day|\bTPD\b/i.test(message)) return 6 * 60 * 60_000;
+  const match = message.match(/try again in ([0-9.]+)s/i);
+  if (match) return Math.min(Math.max(Number(match[1]) * 1000 + 5000, fallbackMs), 30 * 60_000);
+  return fallbackMs;
 }
 
 
@@ -218,7 +235,7 @@ async function configureWebhook() {
           url: `${baseUrl}/webhook`,
           ...(webhookSecret ? { secret_token: webhookSecret } : {}),
           allowed_updates: ["message", "callback_query"],
-          drop_pending_updates: false
+          drop_pending_updates: true
         })
       });
       const data = await response.json();
@@ -371,8 +388,8 @@ async function handleUpdate(update) {
   if (sticker) {
     if ((stickerFailureUntil.get(userId) || 0) > Date.now() || stickerProcessing.has(userId)) return;
     stickerProcessing.add(userId);
-    await sendChatAction(chatId, "typing");
     try {
+      await sendChatAction(chatId, "typing");
       // Static stickers are WebP images. Animated/video stickers are analyzed
       // through Telegram's still thumbnail when one is available.
       const fileId = (!sticker.is_animated && !sticker.is_video)
@@ -403,13 +420,14 @@ async function handleUpdate(update) {
       stickerProcessing.delete(userId);
     } catch (error) {
       console.error("Sticker analysis error:", error?.stack || error);
-      stickerFailureUntil.set(userId, Date.now() + 2 * 60_000);
+      stickerFailureUntil.set(userId, Date.now() + aiCooldownMs(error));
       stickerProcessing.delete(userId);
-      await sendStickerErrorOnce(chatId, userId, "Не получилось распознать стикер. Попробуй отправить его ещё раз.");
+      await sendStickerErrorOnce(chatId, userId, "Не получилось распознать стикер. Пока продолжай общаться текстом — попробуй стикер позже.");
     }
     return;
   }
 
+  if ((aiFailureUntil.get(userId) || 0) > Date.now()) return;
   const promptHistory = [...history, { role: "user", content: text }];
   await sendChatAction(chatId, "typing");
   let answer;
@@ -417,7 +435,9 @@ async function handleUpdate(update) {
     answer = await askGroq(promptHistory);
   } catch (error) {
     console.error("AI provider error:", error?.message || error);
-    answer = "Не получилось получить ответ от ИИ. Проверь API-ключ выбранной модели в настройках Render.";
+    aiFailureUntil.set(userId, Date.now() + aiCooldownMs(error));
+    await sendAiErrorOnce(chatId, userId, "Сейчас ИИ временно перегружен. Я не буду повторять ошибку сообщениями — попробуй написать позже.");
+    return;
   }
   history.push({ role: "user", content: text }, { role: "assistant", content: answer });
   if (history.length > 40) history.splice(0, history.length - 40);
