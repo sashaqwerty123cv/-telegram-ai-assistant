@@ -14,6 +14,7 @@ const pcPowerConfirmations = new Map();
 const processedUpdateIds = new Map();
 const stickerFailureUntil = new Map();
 const stickerErrorSentAt = new Map();
+const stickerProcessing = new Set();
 
 function shouldProcessUpdate(updateId) {
   if (!Number.isSafeInteger(updateId)) return true;
@@ -360,7 +361,8 @@ async function handleUpdate(update) {
 
   const history = histories.get(userId);
   if (sticker) {
-    if ((stickerFailureUntil.get(userId) || 0) > Date.now()) return;
+    if ((stickerFailureUntil.get(userId) || 0) > Date.now() || stickerProcessing.has(userId)) return;
+    stickerProcessing.add(userId);
     await sendChatAction(chatId, "typing");
     try {
       // Static stickers are WebP images. Animated/video stickers are analyzed
@@ -370,6 +372,7 @@ async function handleUpdate(update) {
         : sticker.thumbnail?.file_id;
       if (!fileId) {
         stickerFailureUntil.set(userId, Date.now() + 2 * 60_000);
+        stickerProcessing.delete(userId);
         return sendStickerErrorOnce(chatId, userId, "Пока не могу разобрать этот анимированный стикер. Отправь, пожалуйста, обычный статичный стикер.");
       }
       const imageUrl = await getTelegramImage(fileId);
@@ -389,9 +392,11 @@ async function handleUpdate(update) {
       );
       if (history.length > 40) history.splice(0, history.length - 40);
       await sendLongMessage(chatId, answer);
+      stickerProcessing.delete(userId);
     } catch (error) {
       console.error("Sticker analysis error:", error?.stack || error);
       stickerFailureUntil.set(userId, Date.now() + 2 * 60_000);
+      stickerProcessing.delete(userId);
       await sendStickerErrorOnce(chatId, userId, "Не получилось распознать стикер. Попробуй отправить его ещё раз.");
     }
     return;
@@ -564,7 +569,7 @@ async function askGroqVision(messages) {
     const data = await response.json();
     if (response.ok) return data?.choices?.[0]?.message?.content || "Не удалось распознать стикер.";
     const message = data?.error?.message || "Groq vision request failed";
-    if (response.status !== 429 || attempt === 2) throw new Error(message);
+    if (response.status !== 429 || attempt === 2 || /tokens per day|TPD/i.test(message)) throw new Error(message);
     const retryMatch = message.match(/try again in ([0-9.]+)s/i);
     const retryHeader = Number(response.headers.get("retry-after"));
     const waitSeconds = retryHeader > 0 ? retryHeader : (retryMatch ? Number(retryMatch[1]) : 10);
